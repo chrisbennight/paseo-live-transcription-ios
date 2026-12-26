@@ -1,12 +1,14 @@
 # Live transcription for Paseo on iPhone and iPad
 
-This project aims to show your words as you speak in the [Paseo app](https://apps.apple.com/us/app/paseo-remote-coding-agents/id6758887924). Tap Paseo’s microphone, follow the transcript above the recording controls, then stop and edit the draft before sending.
+This experimental [Paseo plugin](https://paseo.sh/docs/plugins) shows the latest words above the recording controls in an existing chat. Paseo still records the audio and inserts the final text. The plugin reads intermediate transcripts and leaves the draft alone.
 
-## Status
+## Try it
 
-The plugin is in the design stage. There’s no installable release yet.
+In Settings → Plugins on your Paseo host, install `git:chrisbennight/paseo-live-transcription-ios`. Open a chat in the [iPhone or iPad app](https://apps.apple.com/us/app/paseo-remote-coding-agents/id6758887924) and tap Paseo’s microphone.
 
-The first prototype will check whether a [Paseo plugin](https://paseo.sh/docs/plugins) can display partial transcripts from the built-in recorder in the App Store app. Paseo will continue to insert the final text. The preview should leave your draft untouched.
+This prototype relies on undocumented behavior in Paseo 0.22.x. It has not been verified on an App Store build. If the app cannot expose the composer or your provider sends no intermediate text, you may see only the usual recording controls.
+
+For [device testing](https://github.com/chrisbennight/paseo-live-transcription-ios/issues/1), speak for 30 seconds with the keyboard open. Note the app and daemon versions, time to first words and gaps between updates. Check that stopping inserts text once at the cursor and canceling leaves the draft intact.
 
 ## License
 
