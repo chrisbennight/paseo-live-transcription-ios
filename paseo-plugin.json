@@ -1,0 +1,5 @@
+{
+  "id": "live-transcription-ios",
+  "name": "Live transcription for iOS",
+  "requirements": { "paseo": ">=0.22.2" }
+}
