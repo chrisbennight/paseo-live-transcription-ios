@@ -1,11 +1,11 @@
 // The daemon connection is shared. Only a start through this composer owns a preview.
-export function createPreview(client: any, show: (text: string) => void) {
+export function createPreview(client: any) {
   let active: string | undefined;
-  let enabled = false;
+  let show: ((text: string) => void) | undefined;
 
   function clear() {
     active = undefined;
-    show("");
+    show?.("");
   }
 
   const scoped = new Proxy(client, {
@@ -15,7 +15,7 @@ export function createPreview(client: any, show: (text: string) => void) {
       if (key === "startDictationStream") {
         return (id: string, format: string) => {
           const started = target.startDictationStream(id, format);
-          if (enabled) {
+          if (show) {
             clear();
             active = id;
             started.catch(() => {
@@ -35,21 +35,21 @@ export function createPreview(client: any, show: (text: string) => void) {
     },
   });
 
-  function mount() {
+  function mount(update: (text: string) => void) {
     const off = client.on("dictation_stream_partial", ({ payload }: any) => {
-      if (active && payload.dictationId === active) show(payload.text);
+      if (active && payload.dictationId === active) update(payload.text);
     });
     const disconnect = client.subscribeConnectionStatus(({ status }: any) => {
       if (status !== "connected") clear();
     });
-    enabled = true;
+    show = update;
     return () => {
-      enabled = false;
       off();
       disconnect();
       clear();
+      show = undefined;
     };
   }
 
-  return { scoped, mount };
+  return { client, scoped, mount };
 }

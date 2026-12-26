@@ -17,8 +17,8 @@ test("only the current recording updates the preview and native controls still w
     finishDictationStream(id, seq) { return [id, seq]; },
   };
   let text;
-  const preview = createPreview(client, value => { text = value; });
-  const dispose = preview.mount();
+  const preview = createPreview(client);
+  const dispose = preview.mount(value => { text = value; });
   const partial = (dictationId, text) =>
     events.emit("dictation_stream_partial", { payload: { dictationId, text } });
 

@@ -13,39 +13,44 @@ export default function contribute(plugin: PluginClientContext) {
   if (typeof original !== "function" || !Object.getOwnPropertyDescriptor(runtime, "jsx")?.writable) return;
 
   const disposers = new Set<() => void>();
+  const inputs = new WeakMap<object, ReturnType<typeof createPreview> & { chat: string }>();
   let enabled = true;
 
-  function Preview({ input: Input, ...props }: any) {
+  function Preview({ preview }: { preview: ReturnType<typeof createPreview> }) {
     const [text, setText] = React.useState("");
     const { width } = useWindowDimensions();
-    const preview = React.useMemo(() => createPreview(props.client, setText),
-      [props.client, props.voiceServerId, props.voiceAgentId]);
 
     React.useLayoutEffect(() => {
       if (!enabled) return;
-      const dispose = preview.mount();
+      const dispose = preview.mount(setText);
       disposers.add(dispose);
       return () => {
         if (disposers.delete(dispose)) dispose();
       };
     }, [preview]);
 
-    // React 19 passes the original ref in props. Avoid calling the JSX hook recursively.
-    return <>
-      {text ? <Text numberOfLines={width < 600 ? 3 : 6} ellipsizeMode="head"
-        style={{ padding: 10, color: "white", backgroundColor: "#263543" }}>{text}</Text> : null}
-      {React.createElement(Input, { ...props, client: preview.scoped })}
-    </>;
+    if (!text) return null;
+    return <Text numberOfLines={width < 600 ? 3 : 6} ellipsizeMode="head"
+      style={{ position: "absolute", bottom: "100%", left: 0, right: 0,
+        padding: 10, color: "white", backgroundColor: "#263543" }}>{text}</Text>;
   }
 
   function jsx(type: any, props: any, key: any) {
     const client = props?.client;
-    if (enabled && client && props.voiceAgentId && props.voiceServerId &&
+    if (enabled && client && props.ref && typeof props.ref === "object" &&
+        props.voiceAgentId && props.voiceServerId &&
         "editingSession" in props && "isReadyForDictation" in props &&
         ["startDictationStream", "finishDictationStream", "cancelDictationStream", "on",
           "subscribeConnectionStatus"].every(name => typeof client[name] === "function") &&
         plugin.composers({ agentId: props.voiceAgentId }).length) {
-      return original(Preview, { ...props, input: type }, key);
+      let preview = inputs.get(props.ref);
+      if (preview?.client !== client || preview.chat !== props.voiceAgentId) {
+        preview = { ...createPreview(client), chat: props.voiceAgentId };
+        inputs.set(props.ref, preview);
+      }
+      // An unkeyed fragment keeps the input in its original React slot across unload.
+      const input = original(type, { ...props, client: preview.scoped }, key);
+      return <>{input}<Preview preview={preview} /></>;
     }
     return original(type, props, key);
   }
