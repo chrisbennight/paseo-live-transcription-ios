@@ -1,6 +1,8 @@
 import * as React from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Platform, Pressable, Text, View } from "react-native";
+import { listen, audio } from "./shared/dictation";
+import { connect } from "./client/direct";
 import { createPreview } from "./client/preview";
 
 function control(label: string, icon: string, press: () => void, color: string) {
@@ -58,6 +60,12 @@ export default function contribute(plugin: PluginClientContext) {
   const original = runtime.jsx;
   if (typeof original !== "function" || !Object.getOwnPropertyDescriptor(runtime, "jsx")?.writable) return;
 
+  const open = (partial: (text: string) => void, notify: (seq?: number) => void) => connect({
+    listen: (event, closed) => plugin.subscribe(listen, null, event, { onClosed: closed }),
+    write: (stream, chunks) => plugin.rpc(audio, { stream, chunks }),
+    report: () => Alert.alert("Parakeet dictation interrupted", "Stop and retry the recording."),
+  }, partial, notify);
+
   const disposers = new Set<() => void>();
   type Session = ReturnType<typeof createPreview> & { chat: string; host: string };
   const inputs = new WeakMap<object, Session>();
@@ -100,11 +108,12 @@ export default function contribute(plugin: PluginClientContext) {
         props.voiceAgentId && props.voiceServerId &&
         "editingSession" in props && "isReadyForDictation" in props &&
         ["startDictationStream", "finishDictationStream", "cancelDictationStream", "on",
+          "sendDictationStreamChunk", "subscribeRawMessages",
           "subscribeConnectionStatus"].every(name => typeof client[name] === "function") &&
         plugin.composers({ agentId: props.voiceAgentId }).length) {
       let session = inputs.get(props.ref);
       if (session?.client !== client || session.chat !== props.voiceAgentId || session.host !== props.voiceServerId) {
-        session = { ...createPreview(client, props.ref), chat: props.voiceAgentId, host: props.voiceServerId };
+        session = { ...createPreview(client, props.ref, open), chat: props.voiceAgentId, host: props.voiceServerId };
         inputs.set(props.ref, session);
       }
       const current = session;
