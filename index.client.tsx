@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { Platform, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
 import { createPreview } from "./client/preview";
 
 function control(label: string, icon: string, press: () => void, color: string) {
@@ -21,8 +21,11 @@ function recordingProps(props: any) {
     attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: false }) };
   if (field?.props.readOnly) return { ...props,
     attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: "paused" }) };
-  if (props.fullscreen || !action.isDictating || action.isDictationProcessing ||
-      action.dictationStatus?.kind !== "recording" ||
+  // Stop starts processing before the recorder switches to uploading.
+  const kind = action.dictationStatus?.kind;
+  const finishing = kind === "uploading" || (kind === "recording" && action.isDictationProcessing);
+  const recording = kind === "recording" && action.isDictating;
+  if (props.fullscreen || !(recording || finishing) ||
       typeof field?.props.textInputRef !== "function" || !React.isValidElement(left) ||
       !action.onCancelRecording || !action.onAcceptRecording || !action.onAcceptAndSendRecording) return props;
 
@@ -32,15 +35,17 @@ function recordingProps(props: any) {
   };
   const controls = <View style={{ flexDirection: "row", gap: 6 }}>
     {control("Cancel dictation", "×", cancel, "#65656b")}
-    {control("Stop and edit", "■", action.onAcceptRecording, "#bf3535")}
-    {control("Send", "↑", action.onAcceptAndSendRecording, "#15754d")}
+    {finishing ? <ActivityIndicator accessibilityLabel="Finishing dictation" style={{ width: 86 }} /> : <>
+      {control("Stop and edit", "■", action.onAcceptRecording, "#bf3535")}
+      {control("Send", "↑", action.onAcceptAndSendRecording, "#15754d")}
+    </>}
   </View>;
   return {
     ...props,
     attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: true, stop: action.onCancelRecording }),
     inputWrapperStyle: [props.inputWrapperStyle, { opacity: 1 }],
     inputPointerEvents: "auto",
-    surface: React.cloneElement(props.surface, {}, React.cloneElement(field, { editable: true })),
+    surface: React.cloneElement(props.surface, {}, React.cloneElement(field, { editable: !finishing })),
     toolbar: React.cloneElement(row, {}, left, controls),
     overlay: null,
   };
