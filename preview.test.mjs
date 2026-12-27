@@ -200,7 +200,9 @@ test("stream failure is visible, keeps the draft and never sends audio to the na
   await assert.rejects(r.finish(), /interrupted/);
   assert.equal(r.read().text, "Please turn the lights");
   assert.equal(r.failures(), 1);
+  r.setInline(false);
   r.dispose();
+  assert.equal(r.read().text, "Please turn the lights");
 });
 
 test("cancel closes the direct socket and an unconfigured host uses native dictation", async () => {
@@ -229,5 +231,18 @@ test("an empty completion retracts the provisional text before Paseo decides whe
   r.receive({ type: "conversation.item.input_audio_transcription.completed", transcript: "" });
   assert.equal((await final).text, "");
   assert.equal(r.read().text, "Please");
+  r.dispose();
+});
+
+test("a word merge before a caret move does not swallow fresh speech", async () => {
+  const r = replay();
+  await r.ready;
+  r.receive({ type: snapshot, transcript: "some time" });
+  r.edit("Please some time", 6);
+  r.receive({ type: snapshot, transcript: "sometime tomorrow" });
+  assert.equal(r.read().text, "Please tomorrow some time");
+  const final = r.finish();
+  r.receive({ type: "conversation.item.input_audio_transcription.completed", transcript: "some time tomorrow" });
+  assert.equal(await final, "Please tomorrow some time");
   r.dispose();
 });

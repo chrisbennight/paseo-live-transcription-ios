@@ -8,7 +8,7 @@ In Settings → Plugins on your Paseo host, install `git:chrisbennight/paseo-liv
 
 Tap the red square to finish and review, or the arrow to finish and send. Cancel discards the current spoken insertion. Words you already edited or moved away from stay in the draft.
 
-This relies on undocumented behavior in Paseo 0.22.x. It needs intermediate transcripts from your provider. After an edit it counts the words already heard, so a revision that splits or combines earlier words can repeat or skip a word. The inline version still needs [device testing](https://github.com/chrisbennight/paseo-live-transcription-ios/issues/1).
+This relies on undocumented behavior in Paseo 0.22.x. It needs intermediate transcripts from your provider. After an edit it matches earlier speech even when spacing changes. If the recognizer changes both the spelling and the number of words, the plugin falls back to the earlier word count and can repeat or skip a word. The inline version still needs [device testing](https://github.com/chrisbennight/paseo-live-transcription-ios/issues/1).
 
 ## Optional Parakeet server
 

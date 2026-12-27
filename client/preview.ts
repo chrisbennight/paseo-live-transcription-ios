@@ -27,10 +27,12 @@ export function createPreview(client: any, ref: { current: Editor | null },
   const listeners = new Set<(event: any) => void>();
   let active: string | undefined;
   let disconnected = false;
+  let interrupted = false;
   let base: Snapshot | undefined;
   let shown: Snapshot | undefined;
   let heard = "";
   let fixedWords = 0;
+  let fixedPrefix = "";
   let inline: boolean | "paused" = false;
   let pending: { appended: string; desired: Snapshot } | undefined;
   let sending: typeof pending;
@@ -41,6 +43,8 @@ export function createPreview(client: any, ref: { current: Editor | null },
     active = base = shown = pending = sending = undefined;
     heard = "";
     fixedWords = 0;
+    fixedPrefix = "";
+    interrupted = false;
   }
 
   function update(text: string, final = false) {
@@ -51,11 +55,25 @@ export function createPreview(client: any, ref: { current: Editor | null },
     // belongs at this selection, even if the recognizer revises the prefix.
     if (!matches(current, shown)) {
       base = current;
-      fixedWords = Math.max(fixedWords, heard ? heard.split(/\s+/).length : 0);
+      const words = heard ? heard.split(/\s+/) : [];
+      if (words.length >= fixedWords) {
+        fixedWords = words.length;
+        fixedPrefix = words.join("");
+      }
     }
     if (!base) return;
     heard = text.trim();
-    const words = fixedWords ? heard.split(/\s+/).slice(fixedWords).join(" ") : heard;
+    const tokens = heard.split(/\s+/);
+    // If only spacing changed ("some time" to "sometime"), follow the
+    // same letters to a whole-word boundary before inserting new speech.
+    if (fixedPrefix) {
+      let prefix = "";
+      for (let i = 0; i < tokens.length && prefix.length < fixedPrefix.length; i++) {
+        prefix += tokens[i];
+        if (prefix === fixedPrefix) fixedWords = i + 1;
+      }
+    }
+    const words = fixedWords ? tokens.slice(fixedWords).join(" ") : heard;
     const desired = insert(base, words);
     if (final) {
       // Paseo 0.22 appends the complete transcript before calling onChangeText
@@ -70,7 +88,7 @@ export function createPreview(client: any, ref: { current: Editor | null },
 
   function cancel() {
     const editor = ref.current;
-    const restore = base;
+    const restore = interrupted ? undefined : base;
     const unchanged = editor && matches(editor.getInputSnapshot(), shown);
     reset();
     if (unchanged && restore) editor?.replaceText(restore.text, restore.selection);
@@ -96,6 +114,7 @@ export function createPreview(client: any, ref: { current: Editor | null },
             if (inline === true && !disconnected && active === id) update(text);
           }, seq => {
             if (active !== id) return;
+            if (seq === undefined) interrupted = true;
             const message = seq === undefined
               ? { type: "dictation_stream_error", payload: { dictationId: id, error: "Dictation interrupted" } }
               : { type: "dictation_stream_ack", payload: { dictationId: id, ackSeq: seq } };

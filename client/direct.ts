@@ -68,6 +68,9 @@ export function connect(host: Host, partial: (text: string) => void,
         const text = await host.write(stream, []);
         if (closed || text === null) throw new Error("Dictation interrupted");
         return text;
+      } catch (error) {
+        fail();
+        throw error;
       } finally { close(); }
     },
   };
