@@ -80,3 +80,24 @@ test("selection replacement, other recordings, cancel and cleanup", () => {
   r.dispose();
   assert.deepEqual(r.events.eventNames(), []);
 });
+
+test("matching the selection advances the caret, and moving it settles speech", () => {
+  const r = record("use that please", 4, 8);
+  r.partial("that");
+  r.partial("that now");
+  assert.equal(r.read().text, "use that now please");
+  r.edit(r.read().text, 0);
+  r.client.cancelDictationStream("a");
+  assert.equal(r.read().text, "use that now please");
+  assert.equal(r.read().selection.start, 0);
+});
+
+test("disconnect ignores late words and unload restores the selection", () => {
+  const r = record("use this please", 4, 8);
+  r.partial("that");
+  r.events.emit("connection", { status: "disconnected" });
+  r.partial("too late");
+  assert.equal(r.read().text, "use that please");
+  r.dispose();
+  assert.deepEqual(r.read(), { text: "use this please", selection: { start: 4, end: 8 } });
+});

@@ -4,6 +4,11 @@ type Editor = {
   replaceText(text: string, selection: Snapshot["selection"]): void;
 };
 
+function matches(current: Snapshot, prior?: Snapshot) {
+  return current.text === prior?.text && current.selection.start === prior.selection.start &&
+    current.selection.end === prior.selection.end;
+}
+
 function insert(base: Snapshot, words: string): Snapshot {
   if (!words) return base;
   const before = base.text.slice(0, base.selection.start);
@@ -16,6 +21,7 @@ function insert(base: Snapshot, words: string): Snapshot {
 
 export function createPreview(client: any, ref: { current: Editor | null }) {
   let active: string | undefined;
+  let disconnected = false;
   let base: Snapshot | undefined;
   let shown: Snapshot | undefined;
   let heard = "";
@@ -36,9 +42,7 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
     const current = editor.getInputSnapshot();
     // A correction or caret move fixes the earlier words. Only new speech
     // belongs at this selection, even if the recognizer revises the prefix.
-    if (!shown || current.text !== shown.text ||
-        current.selection.start !== shown.selection.start ||
-        current.selection.end !== shown.selection.end) {
+    if (!matches(current, shown)) {
       base = current;
       fixedWords = heard ? heard.split(/\s+/).length : 0;
     }
@@ -53,14 +57,14 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
       pending = { appended: current.text + gap + heard, desired };
     } else {
       shown = desired;
-      if (current.text !== desired.text) editor.replaceText(desired.text, desired.selection);
+      if (!matches(current, desired)) editor.replaceText(desired.text, desired.selection);
     }
   }
 
   function cancel() {
     const editor = ref.current;
     const restore = base;
-    const unchanged = shown && editor?.getInputSnapshot().text === shown.text;
+    const unchanged = editor && matches(editor.getInputSnapshot(), shown);
     reset();
     if (unchanged && restore) editor?.replaceText(restore.text, restore.selection);
   }
@@ -70,6 +74,7 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
       const method = target[key];
       if (typeof method !== "function") return method;
       if (key === "startDictationStream") return (id: string, format: string) => {
+        disconnected = false;
         active = id;
         return target.startDictationStream(id, format);
       };
@@ -94,20 +99,20 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
     client, scoped, cancel,
     setInline(value: boolean) {
       inline = value;
-      if (!value) reset();
+      if (!value) cancel();
     },
     mount() {
       const off = client.on("dictation_stream_partial", ({ payload }: any) => {
-        if (inline && active && payload.dictationId === active && payload.text.trim()) update(payload.text);
+        if (inline && !disconnected && active && payload.dictationId === active && payload.text.trim()) update(payload.text);
       });
       const disconnect = client.subscribeConnectionStatus(({ status }: any) => {
-        if (status !== "connected") active = undefined;
+        if (status !== "connected") disconnected = true;
       });
       return () => {
         inline = false;
         off();
         disconnect();
-        reset();
+        cancel();
       };
     },
     change(text: string, commit: (value: string) => void) {
