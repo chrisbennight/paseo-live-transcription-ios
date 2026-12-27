@@ -2,6 +2,7 @@ import * as React from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { ActivityIndicator, Alert, Platform, Pressable, Text, View } from "react-native";
 import { listen, audio } from "./shared/dictation";
+import { installSettings } from "./client/settings";
 import { connect } from "./client/direct";
 import { createPreview } from "./client/preview";
 
@@ -60,12 +61,31 @@ export default function contribute(plugin: PluginClientContext) {
   const original = runtime.jsx;
   if (typeof original !== "function" || !Object.getOwnPropertyDescriptor(runtime, "jsx")?.writable) return;
 
-  const open = (partial: (text: string) => void, notify: (seq?: number) => void) => connect({
-    listen: (event, closed) => plugin.subscribe(listen, null, event, { onClosed: closed }),
-    write: (stream, chunks) => plugin.rpc(audio, { stream, chunks }),
-    report: () => Alert.alert("Parakeet dictation interrupted",
-      "Stop and retry the recording. If this persists, check the Parakeet settings on your Paseo host."),
-  }, partial, notify);
+  const choose = installSettings(plugin);
+  function opener() {
+    let choice: ReturnType<typeof choose>;
+    return (partial: (text: string) => void, notify: (seq?: number) => void, replay: boolean) => {
+      // Reconnect may replay an entire recording. Keep its original destination.
+      if (!replay || !choice) choice = choose();
+      return connect({
+        listen(event, closed) {
+          const controller = new AbortController();
+          const ready = choice.then(id => {
+            if (controller.signal.aborted) return;
+            return plugin.subscribe(listen, id, value => {
+              // Pin the resolved host URL (or built-in) before accepting audio.
+              if ("stream" in value) choice = Promise.resolve(value.destination);
+              event(value);
+            }, { onClosed: closed, signal: controller.signal }).ready;
+          });
+          return Object.assign(() => controller.abort(), { ready });
+        },
+        write: (stream, chunks) => plugin.rpc(audio, { stream, chunks }),
+        report: () => Alert.alert("Dictation interrupted",
+          "Check the selected connection in Live Transcription settings and retry."),
+      }, partial, notify);
+    };
+  }
 
   const disposers = new Set<() => void>();
   type Session = ReturnType<typeof createPreview> & { chat: string; host: string };
@@ -113,8 +133,8 @@ export default function contribute(plugin: PluginClientContext) {
           "subscribeConnectionStatus"].every(name => typeof client[name] === "function") &&
         plugin.composers({ agentId: props.voiceAgentId }).length) {
       let session = inputs.get(props.ref);
-      if (session?.client !== client || session.chat !== props.voiceAgentId || session.host !== props.voiceServerId) {
-        session = { ...createPreview(client, props.ref, open), chat: props.voiceAgentId, host: props.voiceServerId };
+      if (!session || session.client !== client || session.chat !== props.voiceAgentId || session.host !== props.voiceServerId) {
+        session = { ...createPreview(client, props.ref, opener()), chat: props.voiceAgentId, host: props.voiceServerId };
         inputs.set(props.ref, session);
       }
       const current = session;
