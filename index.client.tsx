@@ -17,10 +17,10 @@ function recordingProps(props: any) {
   const field = props.surface?.props.children;
   const row = props.toolbar?.props.children?.[1];
   const left = row?.props.children?.[0];
-  if (!action?.showDictationOverlay) return { ...props,
+  if (!action?.showDictationOverlay || field?.props.readOnly) return { ...props,
     attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: false }) };
   if (props.fullscreen || !action.isDictating || action.isDictationProcessing ||
-      action.dictationStatus?.kind !== "recording" || field?.props.readOnly ||
+      action.dictationStatus?.kind !== "recording" ||
       typeof field?.props.textInputRef !== "function" || !React.isValidElement(left) ||
       !action.onCancelRecording || !action.onAcceptRecording || !action.onAcceptAndSendRecording) return props;
 
@@ -63,8 +63,10 @@ export default function contribute(plugin: PluginClientContext) {
   }) {
     const stopRecording = React.useRef(stop);
     React.useLayoutEffect(() => {
+      // Processing still belongs to this recording until Paseo returns to idle.
+      if (!enabled || inline === undefined) return;
       stopRecording.current = stop;
-      if (enabled && inline !== undefined) session.setInline(inline);
+      session.setInline(inline);
     }, [session, inline, stop]);
     React.useLayoutEffect(() => {
       if (!enabled) return;
