@@ -14,9 +14,11 @@ This relies on undocumented behavior in Paseo 0.22.x. It needs intermediate tran
 
 Leave `PARAKEET_URL` unset to use Paseo's current dictation provider. To use
 Parakeet, run the Paseo host with Node 24.24 or later. Set `PARAKEET_URL` to
-the server's `wss://` origin and supply `PARAKEET_API_KEY` through the host's
-secret manager. Restart Paseo so its plugin process inherits both settings.
-Keep the key off the phone and tablet.
+the server's `wss://` origin. Set `PARAKEET_API_KEY_FILE` to the absolute path
+of a private key file managed by the host's secret manager. The plugin reads
+it at the start of each recording. If the path is unset, it uses
+`PARAKEET_API_KEY` from the environment. Restart Paseo after changing
+environment settings. Keep the key off the phone and tablet.
 
 The host sends 24 kHz mono PCM16 to `/v1/realtime?intent=transcription` and
 requires the [Hugging Face snapshot extension](https://github.com/huggingface/speech-to-speech/blob/main/src/speech_to_speech/api/openai_realtime/README.md#speculative-input-transcription-snapshots).
