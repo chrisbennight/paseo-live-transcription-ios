@@ -66,14 +66,15 @@ export function createPreview(client: any, ref: { current: Editor | null },
     const tokens = heard.split(/\s+/);
     // If only spacing changed ("some time" to "sometime"), follow the
     // same letters to a whole-word boundary before inserting new speech.
+    let skip = fixedWords;
     if (fixedPrefix) {
       let prefix = "";
       for (let i = 0; i < tokens.length && prefix.length < fixedPrefix.length; i++) {
         prefix += tokens[i];
-        if (prefix === fixedPrefix) fixedWords = i + 1;
+        if (prefix === fixedPrefix) skip = i + 1;
       }
     }
-    const words = fixedWords ? tokens.slice(fixedWords).join(" ") : heard;
+    const words = skip ? tokens.slice(skip).join(" ") : heard;
     const desired = insert(base, words);
     if (final) {
       // Paseo 0.22 appends the complete transcript before calling onChangeText

@@ -234,12 +234,14 @@ test("an empty completion retracts the provisional text before Paseo decides whe
   r.dispose();
 });
 
-test("a word merge before a caret move does not swallow fresh speech", async () => {
+test("a temporary word merge does not change how much speech the next revision skips", async () => {
   const r = replay();
   await r.ready;
   r.receive({ type: snapshot, transcript: "some time" });
   r.edit("Please some time", 6);
   r.receive({ type: snapshot, transcript: "sometime tomorrow" });
+  assert.equal(r.read().text, "Please tomorrow some time");
+  r.receive({ type: snapshot, transcript: "some times tomorrow" });
   assert.equal(r.read().text, "Please tomorrow some time");
   const final = r.finish();
   r.receive({ type: "conversation.item.input_audio_transcription.completed", transcript: "some time tomorrow" });
