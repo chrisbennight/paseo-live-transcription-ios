@@ -35,7 +35,7 @@ function recordingProps(props: any) {
   </View>;
   return {
     ...props,
-    attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: true }),
+    attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: true, stop: action.onCancelRecording }),
     inputWrapperStyle: [props.inputWrapperStyle, { opacity: 1 }],
     inputPointerEvents: "auto",
     surface: React.cloneElement(props.surface, {}, React.cloneElement(field, { editable: true })),
@@ -58,13 +58,22 @@ export default function contribute(plugin: PluginClientContext) {
 
   // The attachment slot passes through to ComposerInputPresentation unchanged.
   // Use it to match the controls without guessing which chat is focused.
-  function Slot({ session, children, inline }: { session: Session; children: React.ReactNode; inline?: boolean }) {
+  function Slot({ session, children, inline, stop }: {
+    session: Session; children: React.ReactNode; inline?: boolean; stop?: () => void;
+  }) {
+    const stopRecording = React.useRef(stop);
     React.useLayoutEffect(() => {
+      stopRecording.current = stop;
       if (enabled && inline !== undefined) session.setInline(inline);
-    }, [session, inline]);
+    }, [session, inline, stop]);
     React.useLayoutEffect(() => {
       if (!enabled) return;
-      const dispose = session.mount();
+      const unlisten = session.mount();
+      const dispose = () => {
+        unlisten();
+        // After plugin unload Paseo would append the whole recording to the edits.
+        if (!enabled) stopRecording.current?.();
+      };
       disposers.add(dispose);
       return () => {
         if (disposers.delete(dispose)) dispose();

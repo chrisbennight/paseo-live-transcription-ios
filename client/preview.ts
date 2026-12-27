@@ -44,7 +44,7 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
     // belongs at this selection, even if the recognizer revises the prefix.
     if (!matches(current, shown)) {
       base = current;
-      fixedWords = heard ? heard.split(/\s+/).length : 0;
+      fixedWords = Math.max(fixedWords, heard ? heard.split(/\s+/).length : 0);
     }
     if (!base) return;
     heard = text.trim();
@@ -73,6 +73,7 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
     get(target, key) {
       const method = target[key];
       if (typeof method !== "function") return method;
+      // Reconnect replays the same audio from zero under a fresh stream ID.
       if (key === "startDictationStream") return (id: string, format: string) => {
         disconnected = false;
         active = id;
@@ -103,7 +104,7 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
     },
     mount() {
       const off = client.on("dictation_stream_partial", ({ payload }: any) => {
-        if (inline && !disconnected && active && payload.dictationId === active && payload.text.trim()) update(payload.text);
+        if (inline && !disconnected && active && payload.dictationId === active) update(payload.text);
       });
       const disconnect = client.subscribeConnectionStatus(({ status }: any) => {
         if (status !== "connected") disconnected = true;

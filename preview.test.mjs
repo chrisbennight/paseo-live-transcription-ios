@@ -30,7 +30,7 @@ function record(text = "", start = text.length, end = start) {
   const client = preview.scoped;
   client.startDictationStream("a");
   return {
-    client, events, dispose,
+    client, events, dispose, setInline: preview.setInline,
     partial(text, dictationId = "a") {
       events.emit("dictation_stream_partial", { payload: { dictationId, text } });
     },
@@ -100,4 +100,22 @@ test("disconnect ignores late words and unload restores the selection", () => {
   assert.equal(r.read().text, "use that please");
   r.dispose();
   assert.deepEqual(r.read(), { text: "use this please", selection: { start: 4, end: 8 } });
+});
+
+test("replay keeps corrections, a retraction removes new words, idle starts fresh", () => {
+  const r = record();
+  r.partial("find files");
+  r.edit("find logs", 9);
+  r.partial("find files now");
+  r.events.emit("connection", { status: "disconnected" });
+  r.client.startDictationStream("replay");
+  r.partial("find files now", "replay");
+  assert.equal(r.read().text, "find logs now");
+  r.partial(" ", "replay");
+  assert.equal(r.read().text, "find logs");
+  r.setInline(false);
+  r.setInline(true);
+  r.client.startDictationStream("new");
+  r.partial("hello", "new");
+  assert.equal(r.read().text, "find logs hello");
 });
