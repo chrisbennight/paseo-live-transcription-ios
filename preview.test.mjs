@@ -279,3 +279,15 @@ test("standard transcription retries without extensions, joins deltas and accept
   receive({ type: "conversation.item.input_audio_transcription.completed", transcript: "Hello there!" });
   assert.equal(await final, "Hello there!");
 });
+
+test("a different acknowledged model stops the session before audio", () => {
+  const socket = { send() {}, close() {} };
+  let reason;
+  openSession(socket, assert.fail, assert.fail, error => { reason = error; }, "asr");
+  socket.onmessage({ data: JSON.stringify({ type: "session.created" }) });
+  const input = { transcription: { model: "other" } };
+  socket.onmessage({ data: JSON.stringify({ type: "session.updated", session: {
+    type: "transcription", audio: { input },
+  } }) });
+  assert.match(reason, /different transcription model/);
+});

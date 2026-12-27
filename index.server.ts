@@ -2,17 +2,17 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
 import { audio, listen } from "./shared/dictation";
 import { configured, testConnection } from "./shared/profiles";
-import { hostProfiles, MissingConnection, target } from "./server/profiles";
+import { hostProfiles, managedId, MissingConnection, target } from "./server/profiles";
 import { openSession } from "./server/session";
 
 export default function contribute(plugin: PluginServerContext) {
   const sessions = new Map<string, ReturnType<typeof openSession>>();
   const profiles = plugin.registerSettings(hostProfiles);
-  plugin.handle(configured, () => !!process.env.PARAKEET_URL);
+  plugin.handle(configured, managedId);
 
   async function dial(id: string) {
     try {
-      const settings = id === "host" ? null : await profiles.read();
+      const settings = id === "host" || id.startsWith("host:") ? null : await profiles.read();
       const { endpoint, key, model, destination } = target(id, settings?.status === "ready" ? settings.values.profiles : []);
       // Node 24's WebSocket rejects redirects and accepts headers in its options.
       const socket = key ? new WebSocket(endpoint, { headers: { Authorization: `Bearer ${key}` } } as any)

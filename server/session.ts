@@ -68,6 +68,8 @@ export function openSession(socket: WebSocket, ready: (capability: string) => vo
       case "session.updated":
         if (state !== "connecting" || event.session?.type !== "transcription") return fail();
         const input = event.session.audio?.input;
+        if (model && input?.transcription?.model != null && input.transcription.model !== model)
+          return fail("The server selected a different transcription model.");
         if (input?.turn_detection != null || (input?.format != null &&
             (input.format.type !== "audio/pcm" || input.format.rate !== 24000)))
           return fail("The server must accept 24 kHz PCM and manual commit.");

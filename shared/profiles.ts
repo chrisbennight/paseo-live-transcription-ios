@@ -29,7 +29,7 @@ export const selection = defineSettings({
 });
 
 export const configured = defineRpc({
-  name: "dictation.configured", input: z.null(), output: z.boolean(),
+  name: "dictation.configured", input: z.null(), output: z.string().nullable(),
 });
 
 export const testConnection = defineRpc({

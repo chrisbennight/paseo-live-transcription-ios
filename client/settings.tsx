@@ -27,7 +27,7 @@ export function installSettings(plugin: PluginClientContext) {
   function Settings({ host }: PluginHostProps) {
     const device = useSettings(selection);
     const shared = useSettings(profiles);
-    const [managed, setManaged] = React.useState<boolean>();
+    const [managed, setManaged] = React.useState<string | null>();
     const [draft, edit] = React.useState<{ profile: Connection; revision: string }>();
     const [testing, test] = React.useState(false);
     function refresh() {
@@ -39,9 +39,12 @@ export function installSettings(plugin: PluginClientContext) {
         onPress={() => { void shared.reload(); void device.reload(); refresh(); }} /></SettingsCard>;
 
     const saved = shared.values.profiles;
-    const current = device.values.hosts[host.id] ?? (managed ? "host" : "paseo");
-    const options = [{ value: "paseo", label: "Paseo built-in" }];
-    if (managed) options.push({ value: "host", label: "Host Parakeet" });
+    const current = device.values.hosts[host.id] ?? "default";
+    const options = [
+      { value: "default", label: managed ? "Host default (Parakeet)" : "Host default (Paseo)" },
+      { value: "paseo", label: "Paseo built-in" },
+    ];
+    if (managed) options.push({ value: managed, label: "Host Parakeet" });
     for (const p of saved) options.push({ value: p.id, label: p.name });
     const missing = !options.some(option => option.value === current);
     if (missing) options.push({ value: current, label: "Connection removed or changed" });
@@ -98,7 +101,7 @@ export function installSettings(plugin: PluginClientContext) {
       <SettingsSection title="Connections">
         <SettingsCard>
           <SettingsRow label={host.label} hint="Anyone who can manage this host can edit and use shared connections. Tests send no audio." />
-          {managed && <SettingsAction label="Host Parakeet" actionLabel="Test" disabled={testing} onPress={() => check("host")} />}
+          {managed && <SettingsAction label="Host Parakeet" actionLabel="Test" disabled={testing} onPress={() => check(managed)} />}
           {saved.map(p => <React.Fragment key={p.id}>
             <SettingsAction label={p.name} hint={p.endpoint} actionLabel="Edit" onPress={() => begin(p)} />
             <SettingsAction label={p.model || "Server default"} actionLabel="Test" disabled={testing} onPress={() => check(p.id)} />
@@ -117,6 +120,6 @@ export function installSettings(plugin: PluginClientContext) {
       await Promise.race([initial, new Promise(resolve => setTimeout(resolve, 3000))]);
       if (selected === undefined) throw new Error("Device settings unavailable");
     }
-    return selected;
+    return selected === "default" ? null : selected;
   };
 }

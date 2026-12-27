@@ -26,12 +26,16 @@ function keyFile(file: string) {
 
 export class MissingConnection extends Error {}
 
+export function managedId() {
+  const url = process.env.PARAKEET_URL;
+  return url ? "host:" + createHash("sha256").update(url).digest("hex") : null;
+}
+
 export function target(id: string, saved: Connection[]) {
-  if (id.startsWith("host:") && !process.env.PARAKEET_URL) throw new MissingConnection();
   if (id === "host" || id.startsWith("host:")) {
+    const destination = managedId();
+    if (!destination || (id !== "host" && id !== destination)) throw new MissingConnection();
     const endpoint = new URL("/v1/realtime?intent=transcription", process.env.PARAKEET_URL);
-    const destination = "host:" + createHash("sha256").update(endpoint.href).digest("hex");
-    if (id !== "host" && id !== destination) throw new MissingConnection();
     const file = process.env.PARAKEET_API_KEY_FILE;
     const key = file === undefined ? process.env.PARAKEET_API_KEY : keyFile(file);
     if (!key || endpoint.protocol !== "wss:") throw new Error("Check Parakeet host settings");

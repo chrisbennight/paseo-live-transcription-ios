@@ -18,7 +18,9 @@ model. For example, use `wss://speech.example.org/v1/realtime?intent=transcripti
 Supported URL options are `intent`, `model`, `language`, `version`, `api-version` and `deployment`.
 Save, tap **Test** to check the connection from the host without sending
 audio, then pick it under **Next recording**. Choose **Paseo built-in** to
-use Paseo's provider. An existing Parakeet configuration works without setup.
+use Paseo's provider. **Host default** follows the host configuration for
+new recordings, preserving existing setups. Choose **Host Parakeet** to
+pin the current host URL and require a new choice if that URL changes.
 
 The choice is local to this device and host. Changing it leaves any current
 recording on its original connection. Anyone with permission to manage
