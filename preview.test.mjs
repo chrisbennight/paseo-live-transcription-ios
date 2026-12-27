@@ -176,6 +176,7 @@ test("direct dictation forwards PCM, revises the preview and sends the edited fi
   assert.equal(r.sent.slice(1).reduce((sum, m) => sum + Buffer.from(m.audio, "base64").length, 0), 4816);
   const partial = transcript => r.receive({ type: snapshot, transcript });
   partial("turn the light");
+  r.receive({ type: "conversation.item.input_audio_transcription.delta", delta: "turn the" });
   assert.equal(r.read().text, "Please turn the light");
   partial("turn the lights");
   assert.equal(r.read().text, "Please turn the lights");
@@ -258,4 +259,23 @@ test("losing the Paseo connection before the subscription closes keeps the draft
   r.setInline(false);
   r.dispose();
   assert.equal(r.read().text, "Please turn the lights");
+});
+
+test("standard transcription retries without extensions, joins deltas and accepts a revised final", async () => {
+  const sent = [];
+  const socket = { readyState: 1, send: data => sent.push(JSON.parse(data)), close() {} };
+  const previews = [];
+  const receive = event => socket.onmessage({ data: JSON.stringify(event) });
+  const session = openSession(socket, () => {}, text => previews.push(text), assert.fail, "asr");
+  receive({ type: "session.created" });
+  receive({ type: "error", error: { code: "unknown_parameter" } });
+  assert.deepEqual(sent.map(m => m.type), ["session.update", "session.update"]);
+  assert.equal(sent[1].session.extensions, undefined);
+  assert.equal(sent[1].session.audio.input.transcription.model, "asr");
+  receive({ type: "session.updated", session: sent[1].session });
+  for (const delta of ["hello", " there"]) receive({ type: "conversation.item.input_audio_transcription.delta", delta });
+  assert.deepEqual(previews, ["hello", "hello there"]);
+  const final = session.write([]);
+  receive({ type: "conversation.item.input_audio_transcription.completed", transcript: "Hello there!" });
+  assert.equal(await final, "Hello there!");
 });

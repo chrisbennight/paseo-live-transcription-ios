@@ -23,13 +23,26 @@ function resampler() {
   };
 }
 
-export function openSession(socket: WebSocket, ready: () => void, preview: (text: string) => void,
-                            failed: () => void) {
+export function openSession(socket: WebSocket, ready: (capability: string) => void, preview: (text: string) => void,
+                            failed: (reason: string) => void, model = "") {
+  let snapshots = false;
+  let requesting = false;
+  let incremental = "";
+  function configure(extended: boolean) {
+    requesting = extended;
+    socket.send(JSON.stringify({ type: "session.update", session: {
+      type: "transcription", extensions: extended ? [snapshot] : undefined,
+      audio: { input: {
+        format: { type: "audio/pcm", rate: 24000 }, turn_detection: null,
+        transcription: model ? { model } : undefined,
+      } },
+    } }));
+  }
   const convert = resampler();
   let state: "connecting" | "ready" | "finishing" | "closed" = "connecting";
   let complete: ((text: string) => void) | undefined;
   let reject: (() => void) | undefined;
-  let timer = setTimeout(fail, 10000);
+  let timer = setTimeout(() => fail("Timed out waiting for a transcription session."), 10000);
   function close() {
     if (state === "closed") return;
     state = "closed";
@@ -37,32 +50,39 @@ export function openSession(socket: WebSocket, ready: () => void, preview: (text
     reject?.();
     socket.close();
   }
-  function fail() {
+  function fail(reason = "Incompatible transcription protocol.") {
     if (state === "closed") return;
     close();
-    failed();
+    failed(reason);
   }
-  socket.onclose = socket.onerror = fail;
+  socket.onclose = socket.onerror = () =>
+    fail("Cannot connect. Check the URL, TLS certificate and host API key.");
   socket.onmessage = ({ data }) => {
     if (state === "closed") return;
     let event;
     try { event = JSON.parse(data); } catch { return fail(); }
     switch (event?.type) {
       case "session.created":
-        socket.send(JSON.stringify({ type: "session.update", session: {
-          type: "transcription", extensions: [snapshot],
-          audio: { input: { format: { type: "audio/pcm", rate: 24000 }, turn_detection: null } },
-        } }));
+        configure(true);
         break;
       case "session.updated":
-        if (!event.session?.extensions?.includes(snapshot)) return fail();
+        if (state !== "connecting" || event.session?.type !== "transcription") return fail();
+        snapshots = Array.isArray(event.session.extensions) && event.session.extensions.includes(snapshot);
         clearTimeout(timer);
         state = "ready";
-        ready();
+        ready(snapshots ? "Connected. Revisable previews supported." :
+          "Connected. Incremental or final-only text depends on the server.");
         break;
       case snapshot:
+        if (!snapshots) break;
         if (typeof event.transcript !== "string") return fail();
         preview(event.transcript);
+        break;
+      case "conversation.item.input_audio_transcription.delta":
+        if (snapshots) break;
+        if (typeof event.delta !== "string") return fail();
+        incremental += event.delta;
+        preview(incremental);
         break;
       case "conversation.item.input_audio_transcription.completed":
         if (!complete || typeof event.transcript !== "string") return fail();
@@ -72,7 +92,12 @@ export function openSession(socket: WebSocket, ready: () => void, preview: (text
         break;
       case "conversation.item.input_audio_transcription.failed":
       case "error":
-        fail();
+        if (/auth|api_key|unauthorized|forbidden/i.test(event.error?.code ?? event.error?.type))
+          return fail("Authentication failed. Check the host API key.");
+        // A standard server can reject the optional extension. Retry only
+        // the session update on this same socket, before sending any audio.
+        if (state === "connecting" && requesting) return configure(false);
+        fail("Session rejected. Check the protocol and model.");
     }
   };
 

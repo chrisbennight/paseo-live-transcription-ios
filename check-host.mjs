@@ -1,4 +1,6 @@
 // Run with the installed @getpaseo/server directory. No running daemon is used.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
@@ -10,11 +12,26 @@ const { PluginRuntime } = await import(`${plugins}/runtime.js`);
 const { bindTestSessionHost } = await import(`${plugins}/test-fixtures/plugin-service-harness.js`);
 const { id } = require(resolve(import.meta.dirname, "paseo-plugin.json"));
 delete process.env.PARAKEET_URL;
+const settingsDirectory = mkdtempSync(resolve(tmpdir(), "paseo-profiles-"));
 const runtime = bindTestSessionHost(new PluginRuntime(
-  require("pino")({ level: "silent" }), require("./package.json").version,
+  require("pino")({ level: "silent" }), require("./package.json").version, { settingsDirectory },
 ));
 try {
   await runtime.startPlugin(id, import.meta.dirname);
+  const read = () => runtime.invoke(id, "settings.connections.read", {});
+  const save = (revision, profiles) => runtime.invoke(id, "settings.connections.write",
+    { revision, values: { profiles } });
+  const initial = await read();
+  const first = { name: "First", endpoint: "wss://example.org/custom?intent=transcription", model: "asr" };
+  assert.equal((await save(initial.revision, [{ ...first, endpoint: "wss://example.org/?key=x" }])).status, "invalid");
+  const saved = await save(initial.revision, [first]);
+  assert.equal(saved.status, "saved");
+  const profile = saved.values.profiles[0];
+  assert.ok(profile.id);
+  assert.deepEqual((await read()).values.profiles, [profile]);
+  const changed = await save(saved.revision, [{ ...profile, endpoint: "wss://example.org/other" }]);
+  assert.notEqual(changed.values.profiles[0].id, profile.id);
+  await assert.rejects(runtime.invoke(id, "dictation.test", profile.id), /saved connection/);
   const subscription = runtime.startSubscription(id, "dictation.listen", null);
   await subscription.ready;
   const events = [];
@@ -26,4 +43,5 @@ try {
   assert.equal(await runtime.stopPluginById(id), true);
 } finally {
   await runtime.stopAll();
+  rmSync(settingsDirectory, { recursive: true });
 }

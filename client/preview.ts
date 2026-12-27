@@ -22,7 +22,7 @@ function insert(base: Snapshot, words: string): Snapshot {
 }
 
 export function createPreview(client: any, ref: { current: Editor | null },
-                              open?: (partial: (text: string) => void, notify: (seq?: number) => void) => ReturnType<typeof connect>) {
+                              open?: (partial: (text: string) => void, notify: (seq?: number) => void, replay: boolean) => ReturnType<typeof connect>) {
   let direct: ReturnType<typeof connect> | undefined;
   const listeners = new Set<(event: any) => void>();
   let active: string | undefined;
@@ -106,11 +106,12 @@ export function createPreview(client: any, ref: { current: Editor | null },
       };
       // Reconnect replays the same audio from zero under a fresh stream ID.
       if (key === "startDictationStream") return async (id: string, format: string) => {
+        const replay = active !== undefined;
         disconnected = false;
         active = id;
         direct?.close();
         direct = undefined;
-        if (open && format === "audio/pcm;rate=16000;bits=16") {
+        if (open) {
           const stream = direct = open(text => {
             if (inline === true && !disconnected && active === id) update(text);
           }, seq => {
@@ -120,10 +121,14 @@ export function createPreview(client: any, ref: { current: Editor | null },
               ? { type: "dictation_stream_error", payload: { dictationId: id, error: "Dictation interrupted" } }
               : { type: "dictation_stream_ack", payload: { dictationId: id, ackSeq: seq } };
             for (const listener of listeners) listener(message);
-          });
+          }, replay);
           const enabled = await stream.ready;
           if (direct !== stream) return;
           if (enabled) {
+            if (format !== "audio/pcm;rate=16000;bits=16") {
+              stream.close();
+              throw new Error("Unsupported dictation format");
+            }
             interrupted = false;
             return;
           }

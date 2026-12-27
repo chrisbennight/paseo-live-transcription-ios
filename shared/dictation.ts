@@ -3,7 +3,7 @@ import { z } from "zod";
 
 export const listen = defineSubscription({
   name: "dictation.listen",
-  input: z.null(),
+  input: z.string().nullable(),
   event: z.union([
     z.object({ stream: z.string().nullable() }),
     z.object({ text: z.string() }),
