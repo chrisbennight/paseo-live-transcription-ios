@@ -17,8 +17,10 @@ function recordingProps(props: any) {
   const field = props.surface?.props.children;
   const row = props.toolbar?.props.children?.[1];
   const left = row?.props.children?.[0];
-  if (!action?.showDictationOverlay || field?.props.readOnly) return { ...props,
+  if (!action?.showDictationOverlay) return { ...props,
     attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: false }) };
+  if (field?.props.readOnly) return { ...props,
+    attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: "paused" }) };
   if (props.fullscreen || !action.isDictating || action.isDictationProcessing ||
       action.dictationStatus?.kind !== "recording" ||
       typeof field?.props.textInputRef !== "function" || !React.isValidElement(left) ||
@@ -59,13 +61,13 @@ export default function contribute(plugin: PluginClientContext) {
   // The attachment slot passes through to ComposerInputPresentation unchanged.
   // Use it to match the controls without guessing which chat is focused.
   function Slot({ session, children, inline, stop }: {
-    session: Session; children: React.ReactNode; inline?: boolean; stop?: () => void;
+    session: Session; children: React.ReactNode; inline?: boolean | "paused"; stop?: () => void;
   }) {
     const stopRecording = React.useRef(stop);
     React.useLayoutEffect(() => {
       // Processing still belongs to this recording until Paseo returns to idle.
       if (!enabled || inline === undefined) return;
-      stopRecording.current = stop;
+      if (inline !== "paused") stopRecording.current = stop;
       session.setInline(inline);
     }, [session, inline, stop]);
     React.useLayoutEffect(() => {

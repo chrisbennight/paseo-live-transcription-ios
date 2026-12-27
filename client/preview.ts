@@ -26,7 +26,7 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
   let shown: Snapshot | undefined;
   let heard = "";
   let fixedWords = 0;
-  let inline = false;
+  let inline: boolean | "paused" = false;
   let pending: { appended: string; desired: Snapshot } | undefined;
   let sending: typeof pending;
 
@@ -98,13 +98,14 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
 
   return {
     client, scoped, cancel,
-    setInline(value: boolean) {
+    setInline(value: boolean | "paused") {
+      if (value === "paused" && !inline) return;
       inline = value;
       if (!value) cancel();
     },
     mount() {
       const off = client.on("dictation_stream_partial", ({ payload }: any) => {
-        if (inline && !disconnected && active && payload.dictationId === active) update(payload.text);
+        if (inline === true && !disconnected && active && payload.dictationId === active) update(payload.text);
       });
       const disconnect = client.subscribeConnectionStatus(({ status }: any) => {
         if (status !== "connected") disconnected = true;

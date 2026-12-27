@@ -69,6 +69,17 @@ test("final recognition revises only the speech after a manual correction", asyn
   assert.equal(r.read().text, "find logs today");
 });
 
+test("a read-only interval pauses writes without forgetting a correction", async () => {
+  const r = record();
+  r.partial("find files");
+  r.edit("find logs", 9);
+  r.setInline("paused");
+  r.partial("find files tonight");
+  assert.equal(r.read().text, "find logs");
+  r.setInline(true);
+  assert.equal(await r.finish(), "find logs today");
+});
+
 test("selection replacement, other recordings, cancel and cleanup", () => {
   const r = record("use this please", 4, 8);
   r.partial("that");
