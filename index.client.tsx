@@ -1,41 +1,82 @@
 import * as React from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { Platform, Text, useWindowDimensions } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import { createPreview } from "./client/preview";
+
+function control(label: string, icon: string, press: () => void, color: string) {
+  return <Pressable onPress={press} accessibilityRole="button" accessibilityLabel={label}
+    style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: color,
+      alignItems: "center", justifyContent: "center" }}>
+    <Text style={{ color: "white", fontSize: 21 }}>{icon}</Text>
+  </Pressable>;
+}
+
+// Keep Paseo's mounted editor and toolbar. Replace just the recording controls.
+function recordingProps(props: any) {
+  const action = props.overlay?.props.children?.props;
+  const field = props.surface?.props.children;
+  const row = props.toolbar?.props.children?.[1];
+  const left = row?.props.children?.[0];
+  if (!action?.showDictationOverlay) return { ...props,
+    attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: false }) };
+  if (props.fullscreen || !action.isDictating || action.isDictationProcessing ||
+      action.dictationStatus?.kind !== "recording" || field?.props.readOnly ||
+      typeof field?.props.textInputRef !== "function" || !React.isValidElement(left) ||
+      !action.onCancelRecording || !action.onAcceptRecording || !action.onAcceptAndSendRecording) return props;
+
+  const cancel = () => {
+    props.attachmentSlot.props.session.cancel();
+    action.onCancelRecording();
+  };
+  const controls = <View style={{ flexDirection: "row", gap: 6 }}>
+    {control("Cancel dictation", "×", cancel, "#65656b")}
+    {control("Stop and edit", "■", action.onAcceptRecording, "#bf3535")}
+    {control("Send", "↑", action.onAcceptAndSendRecording, "#15754d")}
+  </View>;
+  return {
+    ...props,
+    attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: true }),
+    inputWrapperStyle: [props.inputWrapperStyle, { opacity: 1 }],
+    inputPointerEvents: "auto",
+    surface: React.cloneElement(props.surface, {}, React.cloneElement(field, { editable: true })),
+    toolbar: React.cloneElement(row, {}, left, controls),
+    overlay: null,
+  };
+}
 
 export default function contribute(plugin: PluginClientContext) {
   if (Platform.OS !== "ios") return;
-
-  // Metro exposes the host runtime through the default export of its namespace.
   const module = require("react/jsx-runtime");
   const runtime = module.default ?? module;
   const original = runtime.jsx;
   if (typeof original !== "function" || !Object.getOwnPropertyDescriptor(runtime, "jsx")?.writable) return;
 
   const disposers = new Set<() => void>();
-  const inputs = new WeakMap<object, ReturnType<typeof createPreview> & { chat: string }>();
+  type Session = ReturnType<typeof createPreview> & { chat: string; host: string };
+  const inputs = new WeakMap<object, Session>();
   let enabled = true;
 
-  function Preview({ preview }: { preview: ReturnType<typeof createPreview> }) {
-    const [text, setText] = React.useState("");
-    const { width } = useWindowDimensions();
-
+  // The attachment slot passes through to ComposerInputPresentation unchanged.
+  // Use it to match the controls without guessing which chat is focused.
+  function Slot({ session, children, inline }: { session: Session; children: React.ReactNode; inline?: boolean }) {
+    React.useLayoutEffect(() => {
+      if (enabled && inline !== undefined) session.setInline(inline);
+    }, [session, inline]);
     React.useLayoutEffect(() => {
       if (!enabled) return;
-      const dispose = preview.mount(setText);
+      const dispose = session.mount();
       disposers.add(dispose);
       return () => {
         if (disposers.delete(dispose)) dispose();
       };
-    }, [preview]);
-
-    if (!text) return null;
-    return <Text numberOfLines={width < 600 ? 3 : 6} ellipsizeMode="head"
-      style={{ position: "absolute", bottom: "100%", left: 0, right: 0,
-        padding: 10, color: "white", backgroundColor: "#263543" }}>{text}</Text>;
+    }, [session]);
+    return children;
   }
 
   function jsx(type: any, props: any, key: any) {
+    if (enabled && props?.attachmentSlot?.type === Slot && props.inputWrapperRef) {
+      return original(type, recordingProps(props), key);
+    }
     const client = props?.client;
     if (enabled && client && props.ref && typeof props.ref === "object" &&
         props.voiceAgentId && props.voiceServerId &&
@@ -43,14 +84,19 @@ export default function contribute(plugin: PluginClientContext) {
         ["startDictationStream", "finishDictationStream", "cancelDictationStream", "on",
           "subscribeConnectionStatus"].every(name => typeof client[name] === "function") &&
         plugin.composers({ agentId: props.voiceAgentId }).length) {
-      let preview = inputs.get(props.ref);
-      if (preview?.client !== client || preview.chat !== props.voiceAgentId) {
-        preview = { ...createPreview(client), chat: props.voiceAgentId };
-        inputs.set(props.ref, preview);
+      let session = inputs.get(props.ref);
+      if (session?.client !== client || session.chat !== props.voiceAgentId || session.host !== props.voiceServerId) {
+        session = { ...createPreview(client, props.ref), chat: props.voiceAgentId, host: props.voiceServerId };
+        inputs.set(props.ref, session);
       }
-      // An unkeyed fragment keeps the input in its original React slot across unload.
-      const input = original(type, { ...props, client: preview.scoped }, key);
-      return <>{input}<Preview preview={preview} /></>;
+      const current = session;
+      return original(type, {
+        ...props, client: current.scoped,
+        attachmentSlot: <Slot session={current}>{props.attachmentSlot}</Slot>,
+        onChangeText: (text: string) => current.change(text, props.onChangeText),
+        onSubmit: (payload: any) => props.onSubmit(current.submit(payload)),
+        onQueue: props.onQueue && ((payload: any) => props.onQueue(current.submit(payload))),
+      }, key);
     }
     return original(type, props, key);
   }
