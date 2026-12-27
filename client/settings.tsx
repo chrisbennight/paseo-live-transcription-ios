@@ -6,9 +6,8 @@ import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSecti
 import { configured, connection, profiles, selection, testConnection, type Connection } from "../shared/profiles";
 
 export function installSettings(plugin: PluginClientContext) {
-  let selected: string | null | undefined;
-  let loaded!: () => void;
-  const initial = new Promise<void>(resolve => { loaded = resolve; });
+  const readers = new Set<() => string | null>();
+  const waiting = new Set<() => void>();
 
   // Device settings need Paseo's plugin context. The pill slot mounts on
   // compact and wide chats even when the toolbar moves into a sheet.
@@ -16,11 +15,13 @@ export function installSettings(plugin: PluginClientContext) {
     const device = useSettings(selection);
     const value = device.status === "ready" ? device.values.hosts[host.id] ?? null : undefined;
     React.useLayoutEffect(() => {
-      if (device.status !== "loading") {
-        selected = value;
-        loaded();
-      }
-    }, [value, device.status]);
+      if (value === undefined) return;
+      // Never reuse a choice from a closed chat while a new one loads.
+      const read = () => value;
+      readers.add(read);
+      for (const wake of waiting) wake();
+      return () => { readers.delete(read); };
+    }, [value]);
     return null;
   }
 
@@ -116,10 +117,17 @@ export function installSettings(plugin: PluginClientContext) {
   plugin.addSettingsScreen({ id: "connections", title: "Connections", icon: "Mic", Component: Settings });
   plugin.addComposerPillItem({ id: "selection", title: "Dictation connection", Component: Selection });
   return async () => {
-    if (selected === undefined) {
-      await Promise.race([initial, new Promise(resolve => setTimeout(resolve, 3000))]);
-      if (selected === undefined) throw new Error("Device settings unavailable");
-    }
+    if (!readers.size) await new Promise<void>(resolve => {
+      const wake = () => {
+        clearTimeout(timer);
+        waiting.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, 3000);
+      waiting.add(wake);
+    });
+    const selected = readers.values().next().value?.();
+    if (selected === undefined) throw new Error("Device settings unavailable");
     return selected === "default" ? null : selected;
   };
 }
