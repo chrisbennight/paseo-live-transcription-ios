@@ -246,3 +246,14 @@ test("a word merge before a caret move does not swallow fresh speech", async () 
   assert.equal(await final, "Please tomorrow some time");
   r.dispose();
 });
+
+test("losing the Paseo connection before the subscription closes keeps the draft", async () => {
+  const r = replay();
+  await r.ready;
+  r.receive({ type: snapshot, transcript: "turn the lights" });
+  r.events.emit("connection", { status: "disconnected" });
+  r.socket.onclose();
+  r.setInline(false);
+  r.dispose();
+  assert.equal(r.read().text, "Please turn the lights");
+});

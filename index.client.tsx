@@ -63,7 +63,8 @@ export default function contribute(plugin: PluginClientContext) {
   const open = (partial: (text: string) => void, notify: (seq?: number) => void) => connect({
     listen: (event, closed) => plugin.subscribe(listen, null, event, { onClosed: closed }),
     write: (stream, chunks) => plugin.rpc(audio, { stream, chunks }),
-    report: () => Alert.alert("Parakeet dictation interrupted", "Stop and retry the recording."),
+    report: () => Alert.alert("Parakeet dictation interrupted",
+      "Stop and retry the recording. If this persists, check the Parakeet settings on your Paseo host."),
   }, partial, notify);
 
   const disposers = new Set<() => void>();

@@ -120,7 +120,12 @@ export function createPreview(client: any, ref: { current: Editor | null },
               : { type: "dictation_stream_ack", payload: { dictationId: id, ackSeq: seq } };
             for (const listener of listeners) listener(message);
           });
-          if (await stream.ready || direct !== stream) return;
+          const enabled = await stream.ready;
+          if (direct !== stream) return;
+          if (enabled) {
+            interrupted = false;
+            return;
+          }
           direct = undefined;
         }
         return target.startDictationStream(id, format);
@@ -165,7 +170,12 @@ export function createPreview(client: any, ref: { current: Editor | null },
       const disconnect = client.subscribeConnectionStatus(({ status }: any) => {
         if (status !== "connected") {
           disconnected = true;
-          direct?.close();
+          // Paseo replays on reconnect. Keep the preview if the editor
+          // closes before a replacement stream is ready.
+          if (direct) {
+            interrupted = true;
+            direct.close();
+          }
         }
       });
       return () => {
