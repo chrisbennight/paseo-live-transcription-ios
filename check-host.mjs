@@ -22,7 +22,7 @@ try {
   const save = (revision, profiles) => runtime.invoke(id, "settings.connections.write",
     { revision, values: { profiles } });
   const initial = await read();
-  const first = { name: "First", endpoint: "wss://example.org/custom?intent=transcription", model: "asr" };
+  const first = { name: "First", endpoint: "wss://example.org/custom?intent=transcription&deployment=en%2Fus", model: "asr" };
   assert.equal((await save(initial.revision, [{ ...first, endpoint: "wss://example.org/?key=x" }])).status, "invalid");
   const saved = await save(initial.revision, [first]);
   assert.equal(saved.status, "saved");
@@ -31,7 +31,7 @@ try {
   assert.deepEqual((await read()).values.profiles, [profile]);
   const changed = await save(saved.revision, [{ ...profile, endpoint: "wss://example.org/other" }]);
   assert.notEqual(changed.values.profiles[0].id, profile.id);
-  await assert.rejects(runtime.invoke(id, "dictation.test", profile.id), /saved connection/);
+  assert.match(await runtime.invoke(id, "dictation.test", profile.id), /removed or changed/);
   const subscription = runtime.startSubscription(id, "dictation.listen", null);
   await subscription.ready;
   const events = [];
@@ -39,7 +39,7 @@ try {
     event: event => events.push(event),
     closed: error => error ? reject(new Error(error)) : resolve(),
   }));
-  assert.deepEqual(events, [{ stream: null }]);
+  assert.deepEqual(events, [{ stream: null, destination: "paseo" }]);
   assert.equal(await runtime.stopPluginById(id), true);
 } finally {
   await runtime.stopAll();

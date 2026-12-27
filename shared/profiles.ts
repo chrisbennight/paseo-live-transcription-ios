@@ -3,10 +3,12 @@ import { z } from "zod";
 
 // Only public routing options belong in shared settings. The host also
 // parses the URL before saving it (React Native's URL support varies).
-const endpoint = z.string().trim().regex(
-  /^wss:\/\/[^\s@/?#\\]+(?:\/[^\s?#\\]*)?(?:\?(?:intent|model|language|version|api-version)=[\w.:-]+(?:&(?:intent|model|language|version|api-version)=[\w.:-]+)*)?$/,
-  "Use a wss:// URL without credentials. Only intent, model, language and version options are supported.",
-);
+const route = /^(intent|model|language|version|api-version|deployment)=(?:[\w.:-]|%[0-9a-fA-F]{2})+$/;
+const endpoint = z.string().trim().refine(value => {
+  const [path, query, ...extra] = value.split("?");
+  return !extra.length && /^wss:\/\/[^\s@/?#\\]+(?:\/[^\s?#\\]*)?$/.test(path) &&
+    (query === undefined || query.split("&").every(pair => route.test(pair)));
+}, "Use wss:// without credentials. Allowed options include intent, model, language, version and deployment.");
 
 export const connection = z.object({
   name: z.string().trim().min(1, "Give the connection a name."),

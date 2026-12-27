@@ -15,6 +15,7 @@ This relies on undocumented behavior in Paseo 0.22.x. It needs intermediate tran
 Open **Settings → Plugins → Live transcription for iOS** on your Paseo host.
 Add a name, the full `wss://` URL (including any custom path) and an optional
 model. For example, use `wss://speech.example.org/v1/realtime?intent=transcription`.
+Supported URL options are `intent`, `model`, `language`, `version`, `api-version` and `deployment`.
 Save, tap **Test** to check the connection from the host without sending
 audio, then pick it under **Next recording**. Choose **Paseo built-in** to
 use Paseo's provider. An existing Parakeet configuration works without setup.
@@ -22,8 +23,8 @@ use Paseo's provider. An existing Parakeet configuration works without setup.
 The choice is local to this device and host. Changing it leaves any current
 recording on its original connection. Anyone with permission to manage
 the host can see, edit and use its profiles. Renaming keeps the selection.
-After removing a profile or changing its endpoint or model, select again
-on each affected device.
+A selection stops working when its endpoint or model disappears. Restoring
+the exact pair makes it available to those devices again.
 
 Never enter a key in the app. For authentication, set `DICTATION_KEY_FILES`
 on the host to a JSON object mapping each exact URL to an absolute private

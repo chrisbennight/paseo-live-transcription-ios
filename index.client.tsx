@@ -71,8 +71,12 @@ export default function contribute(plugin: PluginClientContext) {
         listen(event, closed) {
           const controller = new AbortController();
           const ready = choice.then(id => {
-            if (!controller.signal.aborted)
-              return plugin.subscribe(listen, id, event, { onClosed: closed, signal: controller.signal }).ready;
+            if (controller.signal.aborted) return;
+            return plugin.subscribe(listen, id, value => {
+              // Pin the resolved host URL (or built-in) before accepting audio.
+              if ("stream" in value) choice = Promise.resolve(value.destination);
+              event(value);
+            }, { onClosed: closed, signal: controller.signal }).ready;
           });
           return Object.assign(() => controller.abort(), { ready });
         },

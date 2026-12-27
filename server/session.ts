@@ -67,6 +67,10 @@ export function openSession(socket: WebSocket, ready: (capability: string) => vo
         break;
       case "session.updated":
         if (state !== "connecting" || event.session?.type !== "transcription") return fail();
+        const input = event.session.audio?.input;
+        if (input?.turn_detection != null || (input?.format != null &&
+            (input.format.type !== "audio/pcm" || input.format.rate !== 24000)))
+          return fail("The server must accept 24 kHz PCM and manual commit.");
         snapshots = Array.isArray(event.session.extensions) && event.session.extensions.includes(snapshot);
         clearTimeout(timer);
         state = "ready";

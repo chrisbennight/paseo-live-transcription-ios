@@ -24,20 +24,25 @@ function keyFile(file: string) {
   return key;
 }
 
+export class MissingConnection extends Error {}
+
 export function target(id: string, saved: Connection[]) {
-  if (id === "host") {
+  if (id.startsWith("host:") && !process.env.PARAKEET_URL) throw new MissingConnection();
+  if (id === "host" || id.startsWith("host:")) {
     const endpoint = new URL("/v1/realtime?intent=transcription", process.env.PARAKEET_URL);
+    const destination = "host:" + createHash("sha256").update(endpoint.href).digest("hex");
+    if (id !== "host" && id !== destination) throw new MissingConnection();
     const file = process.env.PARAKEET_API_KEY_FILE;
     const key = file === undefined ? process.env.PARAKEET_API_KEY : keyFile(file);
     if (!key || endpoint.protocol !== "wss:") throw new Error("Check Parakeet host settings");
-    return { endpoint, key, model: "" };
+    return { endpoint, key, model: "", destination };
   }
 
   const profile = saved.find(p => p.id === id);
-  if (!profile) throw new Error("Select a saved connection");
+  if (!profile) throw new MissingConnection();
   // Only the host can associate a key file with an exact endpoint.
   const files = JSON.parse(process.env.DICTATION_KEY_FILES ?? "{}");
   const file = files[profile.endpoint];
-  return { endpoint: new URL(profile.endpoint), model: profile.model,
+  return { destination: id, endpoint: new URL(profile.endpoint), model: profile.model,
     key: file === undefined ? undefined : keyFile(file) };
 }

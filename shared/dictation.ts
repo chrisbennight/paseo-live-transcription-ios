@@ -5,7 +5,7 @@ export const listen = defineSubscription({
   name: "dictation.listen",
   input: z.string().nullable(),
   event: z.union([
-    z.object({ stream: z.string().nullable() }),
+    z.object({ stream: z.string().nullable(), destination: z.string() }),
     z.object({ text: z.string() }),
     z.object({ failed: z.literal(true) }),
   ]),
