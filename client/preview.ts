@@ -1,3 +1,5 @@
+import type { connect } from "./direct";
+
 type Snapshot = { text: string; selection: { start: number; end: number } };
 type Editor = {
   getInputSnapshot(): Snapshot;
@@ -19,21 +21,30 @@ function insert(base: Snapshot, words: string): Snapshot {
   return { text: before + left + words + right + after, selection: { start, end: start } };
 }
 
-export function createPreview(client: any, ref: { current: Editor | null }) {
+export function createPreview(client: any, ref: { current: Editor | null },
+                              open?: (partial: (text: string) => void, notify: (seq?: number) => void) => ReturnType<typeof connect>) {
+  let direct: ReturnType<typeof connect> | undefined;
+  const listeners = new Set<(event: any) => void>();
   let active: string | undefined;
   let disconnected = false;
+  let interrupted = false;
   let base: Snapshot | undefined;
   let shown: Snapshot | undefined;
   let heard = "";
   let fixedWords = 0;
+  let fixedPrefix = "";
   let inline: boolean | "paused" = false;
   let pending: { appended: string; desired: Snapshot } | undefined;
   let sending: typeof pending;
 
   function reset() {
+    direct?.close();
+    direct = undefined;
     active = base = shown = pending = sending = undefined;
     heard = "";
     fixedWords = 0;
+    fixedPrefix = "";
+    interrupted = false;
   }
 
   function update(text: string, final = false) {
@@ -44,11 +55,26 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
     // belongs at this selection, even if the recognizer revises the prefix.
     if (!matches(current, shown)) {
       base = current;
-      fixedWords = Math.max(fixedWords, heard ? heard.split(/\s+/).length : 0);
+      const words = heard ? heard.split(/\s+/) : [];
+      if (words.length >= fixedWords) {
+        fixedWords = words.length;
+        fixedPrefix = words.join("");
+      }
     }
     if (!base) return;
     heard = text.trim();
-    const words = fixedWords ? heard.split(/\s+/).slice(fixedWords).join(" ") : heard;
+    const tokens = heard.split(/\s+/);
+    // If only spacing changed ("some time" to "sometime"), follow the
+    // same letters to a whole-word boundary before inserting new speech.
+    let skip = fixedWords;
+    if (fixedPrefix) {
+      let prefix = "";
+      for (let i = 0; i < tokens.length && prefix.length < fixedPrefix.length; i++) {
+        prefix += tokens[i];
+        if (prefix === fixedPrefix) skip = i + 1;
+      }
+    }
+    const words = skip ? tokens.slice(skip).join(" ") : heard;
     const desired = insert(base, words);
     if (final) {
       // Paseo 0.22 appends the complete transcript before calling onChangeText
@@ -63,7 +89,7 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
 
   function cancel() {
     const editor = ref.current;
-    const restore = base;
+    const restore = interrupted ? undefined : base;
     const unchanged = editor && matches(editor.getInputSnapshot(), shown);
     reset();
     if (unchanged && restore) editor?.replaceText(restore.text, restore.selection);
@@ -73,21 +99,56 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
     get(target, key) {
       const method = target[key];
       if (typeof method !== "function") return method;
+      if (key === "subscribeRawMessages") return (listener: (event: any) => void) => {
+        listeners.add(listener);
+        const off = target.subscribeRawMessages(listener);
+        return () => { listeners.delete(listener); off(); };
+      };
       // Reconnect replays the same audio from zero under a fresh stream ID.
-      if (key === "startDictationStream") return (id: string, format: string) => {
+      if (key === "startDictationStream") return async (id: string, format: string) => {
         disconnected = false;
         active = id;
+        direct?.close();
+        direct = undefined;
+        if (open && format === "audio/pcm;rate=16000;bits=16") {
+          const stream = direct = open(text => {
+            if (inline === true && !disconnected && active === id) update(text);
+          }, seq => {
+            if (active !== id) return;
+            if (seq === undefined) interrupted = true;
+            const message = seq === undefined
+              ? { type: "dictation_stream_error", payload: { dictationId: id, error: "Dictation interrupted" } }
+              : { type: "dictation_stream_ack", payload: { dictationId: id, ackSeq: seq } };
+            for (const listener of listeners) listener(message);
+          });
+          const enabled = await stream.ready;
+          if (direct !== stream) return;
+          if (enabled) {
+            interrupted = false;
+            return;
+          }
+          direct = undefined;
+        }
         return target.startDictationStream(id, format);
       };
+      if (key === "sendDictationStreamChunk") return (id: string, seq: number, chunk: string, format: string) => {
+        if (direct && active === id) return direct.append(seq, chunk);
+        return target.sendDictationStreamChunk(id, seq, chunk, format);
+      };
       if (key === "cancelDictationStream") return (id: string) => {
+        const local = active === id && direct;
         if (active === id) cancel();
+        if (local) return;
         return target.cancelDictationStream(id);
       };
       if (key === "finishDictationStream") return async (id: string, seq: number) => {
-        const result = await target.finishDictationStream(id, seq);
+        const result = direct && active === id
+          ? { text: await direct.finish(), dictationId: id }
+          : await target.finishDictationStream(id, seq);
         if (inline && active === id) {
-          const text = result.text.trim() || heard;
+          const text = result.text.trim() || (direct ? "" : heard);
           if (text) update(text, true);
+          else if (direct && inline === true) update("");
           active = undefined;
         }
         return result;
@@ -108,7 +169,15 @@ export function createPreview(client: any, ref: { current: Editor | null }) {
         if (inline === true && !disconnected && active && payload.dictationId === active) update(payload.text);
       });
       const disconnect = client.subscribeConnectionStatus(({ status }: any) => {
-        if (status !== "connected") disconnected = true;
+        if (status !== "connected") {
+          disconnected = true;
+          // Paseo replays on reconnect. Keep the preview if the editor
+          // closes before a replacement stream is ready.
+          if (direct) {
+            interrupted = true;
+            direct.close();
+          }
+        }
       });
       return () => {
         inline = false;

@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import { createPreview } from "./client/preview.ts";
+import { connect } from "./client/direct.ts";
+import { openSession } from "./server/session.ts";
 
-function record(text = "", start = text.length, end = start) {
+function record(text = "", start = text.length, end = start, open) {
   const events = new EventEmitter();
   const on = (name, listener) => {
     events.on(name, listener);
@@ -20,17 +22,19 @@ function record(text = "", start = text.length, end = start) {
   };
   const preview = createPreview({
     on,
+    subscribeRawMessages: listener => on("raw", listener),
+    sendDictationStreamChunk() { events.emit("native"); },
     subscribeConnectionStatus: listener => on("connection", listener),
     async startDictationStream() {},
     cancelDictationStream() {},
     async finishDictationStream(id, seq) { return { text: "find files today", dictationId: id }; },
-  }, { current: editor });
+  }, { current: editor }, open);
   const dispose = preview.mount();
   preview.setInline(true);
   const client = preview.scoped;
-  client.startDictationStream("a");
+  const ready = client.startDictationStream("a", "audio/pcm;rate=16000;bits=16");
   return {
-    client, events, dispose, setInline: preview.setInline,
+    client, ready, events, dispose, setInline: preview.setInline,
     partial(text, dictationId = "a") {
       events.emit("dictation_stream_partial", { payload: { dictationId, text } });
     },
@@ -129,4 +133,129 @@ test("replay keeps corrections, a retraction removes new words, idle starts fres
   r.client.startDictationStream("new");
   r.partial("hello", "new");
   assert.equal(r.read().text, "find logs hello");
+});
+
+const snapshot = "speech_to_speech.input_audio_transcription.snapshot";
+
+function replay(configured = true) {
+  const sent = [];
+  let failures = 0;
+  const socket = {
+    readyState: 1,
+    send: data => sent.push(JSON.parse(data)),
+    close() { this.readyState = 3; },
+  };
+  const receive = event => socket.onmessage({ data: JSON.stringify(event) });
+  let session;
+  const host = {
+    listen(event) {
+      session = openSession(socket, () => event({ stream: configured ? "test" : null }),
+        text => event({ text }), () => event({ failed: true }));
+      return Object.assign(session.close, { ready: Promise.resolve() });
+    },
+    write(stream, chunks) { return session.write(chunks); },
+    report() { failures++; },
+  };
+  const r = record("Please", 6, 6, (partial, notify) => connect(host, partial, notify));
+  receive({ type: "session.created" });
+  receive({ type: "session.updated", session: sent[0].session });
+  return { ...r, socket, sent, receive, failures: () => failures };
+}
+
+test("direct dictation forwards PCM, revises the preview and sends the edited final once", async () => {
+  const r = replay();
+  await r.ready;
+  const config = r.sent[0].session;
+  assert.deepEqual(config.extensions, [snapshot]);
+  assert.equal(config.audio.input.format.rate, 24000);
+  const acks = [];
+  r.client.subscribeRawMessages(message => acks.push(message.payload.ackSeq));
+  for (let i = 0; i < 5; i++) r.client.sendDictationStreamChunk("a", i, Buffer.alloc(642).toString("base64"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(acks, [0, 4]);
+  assert.equal(r.sent.slice(1).reduce((sum, m) => sum + Buffer.from(m.audio, "base64").length, 0), 4816);
+  const partial = transcript => r.receive({ type: snapshot, transcript });
+  partial("turn the light");
+  assert.equal(r.read().text, "Please turn the light");
+  partial("turn the lights");
+  assert.equal(r.read().text, "Please turn the lights");
+  r.edit("Please turn the lamps", 6);
+  partial("turn the lights now");
+  assert.equal(r.read().text, "Please now turn the lamps");
+  const final = r.finish();
+  assert.equal(r.sent.at(-1).type, "input_audio_buffer.commit");
+  r.receive({ type: "conversation.item.input_audio_transcription.completed", transcript: "turn the lights quickly" });
+  assert.equal(await final, "Please quickly turn the lamps");
+  assert.equal(r.socket.readyState, 3);
+  r.dispose();
+});
+
+test("stream failure is visible, keeps the draft and never sends audio to the native provider", async () => {
+  const r = replay();
+  await r.ready;
+  r.events.on("native", () => assert.fail("unexpected fallback"));
+  r.receive({ type: snapshot, transcript: "turn the lights" });
+  r.socket.onclose();
+  r.client.sendDictationStreamChunk("a", 0, "AAAA");
+  await assert.rejects(r.finish(), /interrupted/);
+  assert.equal(r.read().text, "Please turn the lights");
+  assert.equal(r.failures(), 1);
+  r.setInline(false);
+  r.dispose();
+  assert.equal(r.read().text, "Please turn the lights");
+});
+
+test("cancel closes the direct socket and an unconfigured host uses native dictation", async () => {
+  const r = replay();
+  await r.ready;
+  r.receive({ type: snapshot, transcript: "turn the lights" });
+  r.client.cancelDictationStream("a");
+  assert.equal(r.socket.readyState, 3);
+  assert.equal(r.read().text, "Please");
+  r.dispose();
+  const native = replay(false);
+  await native.ready;
+  let used = false;
+  native.events.on("native", () => { used = true; });
+  native.client.sendDictationStreamChunk("a", 0, "AAAA");
+  assert.equal(used, true);
+  assert.equal(await native.finish(), "Please find files today");
+  native.dispose();
+});
+
+test("an empty completion retracts the provisional text before Paseo decides whether to send", async () => {
+  const r = replay();
+  await r.ready;
+  r.receive({ type: snapshot, transcript: "a false start" });
+  const final = r.client.finishDictationStream("a", -1);
+  r.receive({ type: "conversation.item.input_audio_transcription.completed", transcript: "" });
+  assert.equal((await final).text, "");
+  assert.equal(r.read().text, "Please");
+  r.dispose();
+});
+
+test("a temporary word merge does not change how much speech the next revision skips", async () => {
+  const r = replay();
+  await r.ready;
+  r.receive({ type: snapshot, transcript: "some time" });
+  r.edit("Please some time", 6);
+  r.receive({ type: snapshot, transcript: "sometime tomorrow" });
+  assert.equal(r.read().text, "Please tomorrow some time");
+  r.receive({ type: snapshot, transcript: "some times tomorrow" });
+  assert.equal(r.read().text, "Please tomorrow some time");
+  const final = r.finish();
+  r.receive({ type: "conversation.item.input_audio_transcription.completed", transcript: "some time tomorrow" });
+  assert.equal(await final, "Please tomorrow some time");
+  r.dispose();
+});
+
+test("losing the Paseo connection before the subscription closes keeps the draft", async () => {
+  const r = replay();
+  await r.ready;
+  r.receive({ type: snapshot, transcript: "turn the lights" });
+  r.events.emit("connection", { status: "disconnected" });
+  r.socket.onclose();
+  r.setInline(false);
+  r.dispose();
+  assert.equal(r.read().text, "Please turn the lights");
 });
