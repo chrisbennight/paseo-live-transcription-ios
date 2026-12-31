@@ -15,13 +15,14 @@ export function connect(host: Host, partial: (text: string) => void,
   const queue: string[] = [];
   let acknowledged = -1;
   let next = 0;
-  let writing = false;
+  let writing: Promise<void> | undefined;
   const subscription = host.listen(event => {
     if (closed) return;
     if ("failed" in event) return fail();
     if ("text" in event) return partial(event.text);
     if (stream) return fail();
     stream = event.stream ?? undefined;
+    if (stream && queue.length) writing = flush(stream);
     start(!!stream);
     if (!stream) close();
   }, fail);
@@ -41,9 +42,7 @@ export function connect(host: Host, partial: (text: string) => void,
   }
   // Acknowledge only audio forwarded by the host. Combine chunks already
   // waiting for a reply, so a slow round trip doesn't add a delay per chunk.
-  async function flush() {
-    if (writing || !stream) return;
-    writing = true;
+  async function flush(stream: string) {
     try {
       while (!closed && queue.length) {
         const batch = queue.splice(0, 32);
@@ -51,7 +50,7 @@ export function connect(host: Host, partial: (text: string) => void,
         if (!closed) notify(acknowledged += batch.length);
       }
     } catch { fail(); }
-    finally { writing = false; }
+    finally { writing = undefined; }
   }
   return {
     ready, close,
@@ -59,12 +58,13 @@ export function connect(host: Host, partial: (text: string) => void,
       if (closed) return;
       if (seq !== next++) return fail();
       queue.push(chunk);
-      void flush();
+      if (stream && !writing) writing = flush(stream);
     },
     async finish() {
+      // 0.23 can finish before the last queued write is acknowledged.
+      if (writing) await writing;
       if (closed || !stream) throw new Error("Dictation interrupted");
       try {
-        // Paseo drains the acknowledgements before calling finish.
         const text = await host.write(stream, []);
         if (closed || text === null) throw new Error("Dictation interrupted");
         return text;

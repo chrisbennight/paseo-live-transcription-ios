@@ -291,3 +291,40 @@ test("a different acknowledged model stops the session before audio", () => {
   } }) });
   assert.match(reason, /different transcription model/);
 });
+
+test("Paseo 0.23's shared mic waits for every direct chunk and releases the client", async () => {
+  const client = {
+    subscribeRawMessages: () => () => {},
+    startDictationStream: assert.fail, sendDictationStreamChunk: assert.fail,
+    finishDictationStream: assert.fail, cancelDictationStream: assert.fail,
+  };
+  const original = { ...client };
+  const writes = [];
+  let release;
+  const first = new Promise(resolve => { release = resolve; });
+  const preview = createPreview(client, { current: null }, (partial, notify) => connect({
+    listen(event) {
+      queueMicrotask(() => event({ stream: "cohere" }));
+      return Object.assign(() => {}, { ready: Promise.resolve() });
+    },
+    async write(stream, chunks) {
+      assert.equal(stream, "cohere");
+      writes.push(chunks);
+      if (writes.length === 1) await first;
+      return chunks.length ? null : "all done";
+    },
+    report: assert.fail,
+  }, partial, notify));
+
+  const off = preview.press(() => client.subscribeRawMessages(() => {}));
+  await client.startDictationStream("recording", "audio/pcm;rate=16000;bits=16");
+  client.sendDictationStreamChunk("recording", 0, "first");
+  client.sendDictationStreamChunk("recording", 1, "last");
+  const result = client.finishDictationStream("recording", 1);
+  assert.deepEqual(writes, [["first"]]);
+  release();
+  assert.equal((await result).text, "all done");
+  assert.deepEqual(writes, [["first"], ["last"], []]);
+  off();
+  assert.deepEqual(client, original);
+});
