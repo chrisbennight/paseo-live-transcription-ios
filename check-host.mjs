@@ -14,7 +14,7 @@ const { id } = require(resolve(import.meta.dirname, "paseo-plugin.json"));
 delete process.env.PARAKEET_URL;
 const settingsDirectory = mkdtempSync(resolve(tmpdir(), "paseo-profiles-"));
 const runtime = bindTestSessionHost(new PluginRuntime(
-  require("pino")({ level: "silent" }), require("./package.json").version, { settingsDirectory },
+  require("pino")({ level: "silent" }), require("./package.json").version, { settingsDirectory, dataDirectory: resolve(settingsDirectory, "data") },
 ));
 try {
   await runtime.startPlugin(id, import.meta.dirname);

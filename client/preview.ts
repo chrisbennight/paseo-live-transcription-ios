@@ -21,6 +21,8 @@ function insert(base: Snapshot, words: string): Snapshot {
   return { text: before + left + words + right + after, selection: { start, end: start } };
 }
 
+const recordingClients = new WeakSet<object>();
+
 export function createPreview(client: any, ref: { current: Editor | null },
                               open?: (partial: (text: string) => void, notify: (seq?: number) => void, replay: boolean) => ReturnType<typeof connect>) {
   let direct: ReturnType<typeof connect> | undefined;
@@ -95,9 +97,57 @@ export function createPreview(client: any, ref: { current: Editor | null },
     if (unchanged && restore) editor?.replaceText(restore.text, restore.selection);
   }
 
+  // On 0.23 the shared recorder reads its client from the host store. It
+  // subscribes during the mic press, before awaiting recording permission.
+  // Bind the stream methods for the lifetime of that subscription only.
+  const native = new Map<string, Function>();
+  let releaseClient: (() => void) | undefined;
+  let stopRecording: (() => void) | undefined;
+  function press(start: () => unknown) {
+    if (recordingClients.has(client)) return;
+    const subscribe = client.subscribeRawMessages;
+    client.subscribeRawMessages = (listener: any) => {
+      client.subscribeRawMessages = subscribe;
+      const off = scoped.subscribeRawMessages(listener);
+      recordingClients.add(client);
+      for (const name of ["startDictationStream", "sendDictationStreamChunk",
+                           "finishDictationStream", "cancelDictationStream"]) {
+        native.set(name, client[name]);
+        const handler = scoped[name];
+        client[name] = (id: string, ...args: any[]) => {
+          if (name === "startDictationStream" && active && direct && !interrupted && !disconnected)
+            throw new Error("Another recording is active");
+          if (name !== "startDictationStream" && active !== id)
+            return native.get(name)!.call(client, id, ...args);
+          return handler(id, ...args);
+        };
+      }
+      function release() {
+        // Unloading during permission can precede the recorder's unsubscribe.
+        if (releaseClient !== release) return;
+        releaseClient = undefined;
+        for (const [name, method] of native) client[name] = method;
+        native.clear();
+        recordingClients.delete(client);
+      }
+      releaseClient = release;
+      return () => {
+        // Stop before a replacement client can replay through its own provider.
+        if (releaseClient === release && active && direct) stopRecording?.();
+        release();
+        off();
+      };
+    };
+    try {
+      return start();
+    } finally {
+      client.subscribeRawMessages = subscribe;
+    }
+  }
+
   const scoped = new Proxy(client, {
     get(target, key) {
-      const method = target[key];
+      const method = native.get(String(key)) ?? target[key];
       if (typeof method !== "function") return method;
       if (key === "subscribeRawMessages") return (listener: (event: any) => void) => {
         listeners.add(listener);
@@ -105,7 +155,7 @@ export function createPreview(client: any, ref: { current: Editor | null },
         return () => { listeners.delete(listener); off(); };
       };
       // Reconnect replays the same audio from zero under a fresh stream ID.
-      if (key === "startDictationStream") return async (id: string, format: string) => {
+      if (key === "startDictationStream") return async (id: string, format: string, options?: unknown) => {
         const replay = active !== undefined;
         disconnected = false;
         active = id;
@@ -134,22 +184,25 @@ export function createPreview(client: any, ref: { current: Editor | null },
           }
           direct = undefined;
         }
-        return target.startDictationStream(id, format);
+        return method.call(target, id, format, options);
       };
       if (key === "sendDictationStreamChunk") return (id: string, seq: number, chunk: string, format: string) => {
         if (direct && active === id) return direct.append(seq, chunk);
-        return target.sendDictationStreamChunk(id, seq, chunk, format);
+        return method.call(target, id, seq, chunk, format);
       };
       if (key === "cancelDictationStream") return (id: string) => {
         const local = active === id && direct;
-        if (active === id) cancel();
+        // The shared transport also cancels a failed attempt before replay.
+        // Keep the original choice and draft until the composer goes idle.
+        if (active === id && native.size) direct?.close();
+        else if (active === id) cancel();
         if (local) return;
-        return target.cancelDictationStream(id);
+        return method.call(target, id);
       };
       if (key === "finishDictationStream") return async (id: string, seq: number) => {
         const result = direct && active === id
           ? { text: await direct.finish(), dictationId: id }
-          : await target.finishDictationStream(id, seq);
+          : await method.call(target, id, seq);
         if (inline && active === id) {
           const text = result.text.trim() || (direct ? "" : heard);
           if (text) update(text, true);
@@ -163,13 +216,14 @@ export function createPreview(client: any, ref: { current: Editor | null },
   });
 
   return {
-    client, scoped, cancel,
+    client, scoped, cancel, press,
     setInline(value: boolean | "paused") {
       if (value === "paused" && !inline) return;
       inline = value;
       if (!value) cancel();
     },
-    mount() {
+    mount(stop?: () => void) {
+      stopRecording = stop;
       const off = client.on("dictation_stream_partial", ({ payload }: any) => {
         if (inline === true && !disconnected && active && payload.dictationId === active) update(payload.text);
       });
@@ -186,6 +240,9 @@ export function createPreview(client: any, ref: { current: Editor | null },
       });
       return () => {
         inline = false;
+        if (native.size) stopRecording?.();
+        releaseClient?.();
+        stopRecording = undefined;
         off();
         disconnect();
         cancel();

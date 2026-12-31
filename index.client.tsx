@@ -20,21 +20,33 @@ function recordingProps(props: any) {
   const field = props.surface?.props.children;
   const row = props.toolbar?.props.children?.[1];
   const left = row?.props.children?.[0];
-  if (!action?.showDictationOverlay) return { ...props,
-    attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: false }) };
+  const shared = field?.props.editorRef != null;
+  if (!action?.showDictationOverlay) {
+    const idle = { ...props, attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: false }) };
+    const right = row?.props.children?.[1];
+    const mic = right?.props.children?.[1];
+    if (!shared || mic?.props.isRealtimeVoiceForCurrentAgent || !mic?.props.onVoicePress) return idle;
+    const button = React.cloneElement(mic, {
+      onVoicePress: () => props.attachmentSlot.props.session.press(mic.props.onVoicePress),
+    });
+    const buttons = React.cloneElement(right, {}, right.props.children[0], button, right.props.children[2]);
+    return { ...idle, toolbar: React.cloneElement(props.toolbar, {}, props.toolbar.props.children[0],
+      React.cloneElement(row, {}, left, buttons)) };
+  }
   if (field?.props.readOnly) return { ...props,
     attachmentSlot: React.cloneElement(props.attachmentSlot, { inline: "paused" }) };
   // Stop starts processing before the recorder switches to uploading.
   const kind = action.dictationStatus?.kind;
   const finishing = kind === "uploading" || (kind === "recording" && action.isDictationProcessing);
-  const recording = kind === "recording" && action.isDictating;
+  const recording = shared ? kind === "recording" || kind === "paused"
+    : kind === "recording" && action.isDictating;
   if (props.fullscreen || !(recording || finishing) ||
-      typeof field?.props.textInputRef !== "function" || !React.isValidElement(left) ||
+      (!shared && typeof field?.props.textInputRef !== "function") || !React.isValidElement(left) ||
       !action.onCancelRecording || !action.onAcceptRecording || !action.onAcceptAndSendRecording) return props;
 
   const cancel = () => {
-    props.attachmentSlot.props.session.cancel();
     action.onCancelRecording();
+    props.attachmentSlot.props.session.cancel();
   };
   const controls = <View style={{ flexDirection: "row", gap: 6 }}>
     {control("Cancel dictation", "×", cancel, "#65656b")}
@@ -106,7 +118,7 @@ export default function contribute(plugin: PluginClientContext) {
     }, [session, inline, stop]);
     React.useLayoutEffect(() => {
       if (!enabled) return;
-      const unlisten = session.mount();
+      const unlisten = session.mount(() => stopRecording.current?.());
       const dispose = () => {
         unlisten();
         // After plugin unload Paseo would append the whole recording to the edits.
