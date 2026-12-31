@@ -294,6 +294,7 @@ test("a different acknowledged model stops the session before audio", () => {
 
 test("Paseo 0.23's shared mic waits for every direct chunk and releases the client", async () => {
   const client = {
+    on: () => () => {}, subscribeConnectionStatus: () => () => {},
     subscribeRawMessages: () => () => {},
     startDictationStream: assert.fail, sendDictationStreamChunk: assert.fail,
     finishDictationStream: assert.fail, cancelDictationStream: assert.fail,
@@ -316,7 +317,14 @@ test("Paseo 0.23's shared mic waits for every direct chunk and releases the clie
     report: assert.fail,
   }, partial, notify));
 
+  const pending = createPreview(client, { current: null });
+  const unload = pending.mount();
+  const late = pending.press(() => client.subscribeRawMessages(() => {}));
+  unload();
+  assert.deepEqual(client, original);
+
   const off = preview.press(() => client.subscribeRawMessages(() => {}));
+  late();
   await client.startDictationStream("recording", "audio/pcm;rate=16000;bits=16");
   client.sendDictationStreamChunk("recording", 0, "first");
   client.sendDictationStreamChunk("recording", 1, "last");

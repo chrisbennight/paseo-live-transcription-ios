@@ -101,6 +101,7 @@ export function createPreview(client: any, ref: { current: Editor | null },
   // subscribes during the mic press, before awaiting recording permission.
   // Bind the stream methods for the lifetime of that subscription only.
   const native = new Map<string, Function>();
+  let releaseClient: (() => void) | undefined;
   let stopRecording: (() => void) | undefined;
   function press(start: () => unknown) {
     if (recordingClients.has(client)) return;
@@ -121,13 +122,19 @@ export function createPreview(client: any, ref: { current: Editor | null },
           return handler(id, ...args);
         };
       }
-      return () => {
-        // A replacement daemon client cannot inherit the chosen connection.
-        // Stop before Paseo can replay buffered audio through its own provider.
-        if (active && direct) stopRecording?.();
+      function release() {
+        // Unloading during permission can precede the recorder's unsubscribe.
+        if (releaseClient !== release) return;
+        releaseClient = undefined;
         for (const [name, method] of native) client[name] = method;
         native.clear();
         recordingClients.delete(client);
+      }
+      releaseClient = release;
+      return () => {
+        // Stop before a replacement client can replay through its own provider.
+        if (releaseClient === release && active && direct) stopRecording?.();
+        release();
         off();
       };
     };
@@ -234,6 +241,7 @@ export function createPreview(client: any, ref: { current: Editor | null },
       return () => {
         inline = false;
         if (native.size) stopRecording?.();
+        releaseClient?.();
         stopRecording = undefined;
         off();
         disconnect();
