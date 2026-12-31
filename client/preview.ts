@@ -110,8 +110,10 @@ export function createPreview(client: any, ref: { current: Editor | null },
       client.subscribeRawMessages = subscribe;
       const off = scoped.subscribeRawMessages(listener);
       recordingClients.add(client);
-      for (const name of ["startDictationStream", "sendDictationStreamChunk",
-                           "finishDictationStream", "cancelDictationStream"]) {
+      // Hermes can capture the final loop binding in dynamically loaded plugins.
+      // Give each handler its own call scope so they don't all become cancel.
+      ["startDictationStream", "sendDictationStreamChunk",
+       "finishDictationStream", "cancelDictationStream"].forEach(name => {
         native.set(name, client[name]);
         const handler = scoped[name];
         client[name] = (id: string, ...args: any[]) => {
@@ -121,7 +123,7 @@ export function createPreview(client: any, ref: { current: Editor | null },
             return native.get(name)!.call(client, id, ...args);
           return handler(id, ...args);
         };
-      }
+      });
       function release() {
         // Unloading during permission can precede the recorder's unsubscribe.
         if (releaseClient !== release) return;
