@@ -422,6 +422,8 @@ test("a final replaces its preview when the server names items late or never", a
     await r.speak(110);
     r.text("snapshot", undefined, "first part");
     if (committed) r.receive({ type: "input_audio_buffer.committed", item_id: "one" });
+    r.text("snapshot", undefined, "first parts");
+    assert.equal(r.previews.at(-1), "first parts");
     r.text("completed", id("one"), "First part.");
     await r.speak(1);
     r.text("snapshot", undefined, "last words");
