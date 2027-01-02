@@ -42,6 +42,8 @@ must accept 24 kHz mono PCM16, transcription sessions and explicit commit.
 [Snapshots](https://github.com/huggingface/speech-to-speech/blob/main/src/speech_to_speech/api/openai_realtime/README.md#speculative-input-transcription-snapshots)
 allow revisions. Otherwise the plugin displays incremental text if supplied.
 A handshake alone cannot tell whether a server sends text only at the end.
+Long recordings are committed in segments of at most 110 seconds, usually at a pause,
+so a server must accept several commits on one connection.
 If a connection fails, the plugin never retries audio with another provider.
 
 ## Optional Parakeet server

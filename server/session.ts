@@ -23,11 +23,49 @@ function resampler() {
   };
 }
 
+// Servers limit how much audio one commit can hold (ours allows 120 seconds).
+// Commit long recordings in segments on the same socket. Prefer a pause after
+// 60 seconds so no word is cut, and never wait beyond 110. Live text waits
+// while the server finishes a segment, so shorter segments mean shorter waits.
+const SECOND = 32000; // Bytes of Paseo's 16 kHz mono PCM16.
+const PAUSE = 0.5 * SECOND;
+function segmenter() {
+  let bytes = 0;
+  let total = 0;
+  let quiet = 0;
+  return {
+    get bytes() { return bytes; },
+    reset() { bytes = total = quiet = 0; },
+    // True when the segment should end after this chunk.
+    add(chunk: string) {
+      const input = Buffer.from(chunk, "base64");
+      let level = 0;
+      for (let i = 0; i + 1 < input.length; i += 2) level += Math.abs(input.readInt16LE(i));
+      bytes += input.length;
+      total += level;
+      // Compare with this recording's own loudness, since microphones differ.
+      quiet = level / input.length <= 0.2 * total / bytes ? quiet + input.length : 0;
+      return bytes >= 110 * SECOND || (bytes >= 60 * SECOND && quiet >= PAUSE);
+    },
+  };
+}
+
 export function openSession(socket: WebSocket, ready: (capability: string) => void, preview: (text: string) => void,
                             failed: (reason: string) => void, model = "") {
   let snapshots = false;
   let requesting = false;
-  let incremental = "";
+  // Text by server item, in spoken order. Each commit completes one item.
+  const items = new Map<string, string>();
+  const segment = segmenter();
+  let commits = 0;
+  let completed = 0;
+  const itemId = (event: any) => event.item_id ?? `segment ${completed}`;
+  const transcript = () => [...items.values()].map(text => text.trim()).filter(Boolean).join(" ");
+  function commit() {
+    commits++;
+    segment.reset();
+    socket.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+  }
   function configure(extended: boolean) {
     requesting = extended;
     socket.send(JSON.stringify({ type: "session.update", session: {
@@ -82,17 +120,24 @@ export function openSession(socket: WebSocket, ready: (capability: string) => vo
       case snapshot:
         if (!snapshots) break;
         if (typeof event.transcript !== "string") return fail();
-        preview(event.transcript);
+        items.set(itemId(event), event.transcript);
+        preview(transcript());
         break;
       case "conversation.item.input_audio_transcription.delta":
         if (snapshots) break;
         if (typeof event.delta !== "string") return fail();
-        incremental += event.delta;
-        preview(incremental);
+        items.set(itemId(event), (items.get(itemId(event)) ?? "") + event.delta);
+        preview(transcript());
         break;
       case "conversation.item.input_audio_transcription.completed":
-        if (!complete || typeof event.transcript !== "string") return fail();
-        complete(event.transcript);
+        if (completed === commits || typeof event.transcript !== "string") return fail();
+        items.set(itemId(event), event.transcript);
+        completed++;
+        if (!complete || completed < commits) {
+          preview(transcript());
+          break;
+        }
+        complete(transcript());
         reject = undefined;
         close();
         break;
@@ -114,6 +159,7 @@ export function openSession(socket: WebSocket, ready: (capability: string) => vo
       if (chunks.length) {
         for (const chunk of chunks) {
           socket.send(JSON.stringify({ type: "input_audio_buffer.append", audio: convert(chunk) }));
+          if (segment.add(chunk)) commit();
         }
         return null;
       }
@@ -122,7 +168,14 @@ export function openSession(socket: WebSocket, ready: (capability: string) => vo
       return new Promise<string>((resolve, fail) => {
         complete = resolve;
         reject = () => fail(new Error("Dictation interrupted"));
-        socket.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+        // Servers reject a commit under 100 ms. Right after a segment ends
+        // there may be nothing more to transcribe.
+        if (!commits || segment.bytes >= 0.1 * SECOND) commit();
+        else if (completed === commits) {
+          resolve(transcript());
+          reject = undefined;
+          close();
+        }
       });
     },
   };
