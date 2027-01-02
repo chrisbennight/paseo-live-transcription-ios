@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import test from "node:test";
 import { createPreview } from "./client/preview.ts";
 import { connect } from "./client/direct.ts";
+import { ownsInput } from "./client/owner.ts";
 import { openSession } from "./server/session.ts";
 
 function record(text = "", start = text.length, end = start, open) {
@@ -335,4 +336,16 @@ test("Paseo 0.23's shared mic waits for every direct chunk and releases the clie
   assert.deepEqual(writes, [["first"], ["last"], []]);
   off();
   assert.deepEqual(client, original);
+});
+
+test("the New workspace box belongs to its selected host, and a chat to the host with its agent", () => {
+  const plugin = { composers: ({ agentId }) => agentId === "agent" ? [{}] : [] };
+  const owns = (voiceAgentId, voiceServerId, host) => ownsInput(plugin, host, { voiceAgentId, voiceServerId });
+  for (const draft of ["new-workspace", "new-workspace:draft:fork"]) {
+    assert.equal(owns(draft, "home", "home"), true);
+    assert.equal(owns(draft, "work", "home"), false);
+    assert.equal(owns(draft, "home", undefined), false);
+  }
+  assert.equal(owns("agent", "home", undefined), true);
+  assert.equal(owns("elsewhere", "home", "home"), false);
 });
