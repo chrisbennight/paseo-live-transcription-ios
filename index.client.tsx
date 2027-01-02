@@ -5,6 +5,7 @@ import { listen, audio } from "./shared/dictation";
 import { installSettings } from "./client/settings";
 import { connect } from "./client/direct";
 import { createPreview } from "./client/preview";
+import { ownsInput } from "./client/owner";
 
 function control(label: string, icon: string, press: () => void, color: string) {
   return <Pressable onPress={press} accessibilityRole="button" accessibilityLabel={label}
@@ -73,7 +74,7 @@ export default function contribute(plugin: PluginClientContext) {
   const original = runtime.jsx;
   if (typeof original !== "function" || !Object.getOwnPropertyDescriptor(runtime, "jsx")?.writable) return;
 
-  const choose = installSettings(plugin);
+  const { choose, host } = installSettings(plugin);
   function opener() {
     let choice: ReturnType<typeof choose>;
     return (partial: (text: string) => void, notify: (seq?: number) => void, replay: boolean) => {
@@ -143,7 +144,7 @@ export default function contribute(plugin: PluginClientContext) {
         ["startDictationStream", "finishDictationStream", "cancelDictationStream", "on",
           "sendDictationStreamChunk", "subscribeRawMessages",
           "subscribeConnectionStatus"].every(name => typeof client[name] === "function") &&
-        plugin.composers({ agentId: props.voiceAgentId }).length) {
+        ownsInput(plugin, host(), props)) {
       let session = inputs.get(props.ref);
       if (!session || session.client !== client || session.chat !== props.voiceAgentId || session.host !== props.voiceServerId) {
         session = { ...createPreview(client, props.ref, opener()), chat: props.voiceAgentId, host: props.voiceServerId };

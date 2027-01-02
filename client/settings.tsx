@@ -8,10 +8,15 @@ import { configured, connection, profiles, selection, testConnection, type Conne
 export function installSettings(plugin: PluginClientContext) {
   const readers = new Set<() => string | null>();
   const waiting = new Set<() => void>();
+  let hostId: string | undefined;
 
   // Device settings need Paseo's plugin context. The pill slot mounts on
-  // compact and wide chats even when the toolbar moves into a sheet.
+  // compact and wide chats even when the toolbar moves into a sheet. The New
+  // workspace screen has no pills, so its own item slot does the same job.
   function Selection({ host }: PluginHostProps) {
+    // Paseo renders the setup fields before the message box. Record the host
+    // now so the box is ready on its first render. It never changes for a plugin copy.
+    hostId = host.id;
     const device = useSettings(selection);
     const value = device.status === "ready" ? device.values.hosts[host.id] ?? null : undefined;
     React.useLayoutEffect(() => {
@@ -116,7 +121,8 @@ export function installSettings(plugin: PluginClientContext) {
 
   plugin.addSettingsScreen({ id: "connections", title: "Connections", icon: "Mic", Component: Settings });
   plugin.addComposerPillItem({ id: "selection", title: "Dictation connection", Component: Selection });
-  return async () => {
+  plugin.addNewWorkspaceItem({ id: "selection", Component: Selection });
+  async function choose() {
     if (!readers.size) await new Promise<void>(resolve => {
       const wake = () => {
         clearTimeout(timer);
@@ -129,5 +135,6 @@ export function installSettings(plugin: PluginClientContext) {
     const selected = readers.values().next().value?.();
     if (selected === undefined) throw new Error("Device settings unavailable");
     return selected === "default" ? null : selected;
-  };
+  }
+  return { choose, host: () => hostId };
 }
