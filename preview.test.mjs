@@ -349,3 +349,88 @@ test("the New workspace box belongs to its selected host, and a chat to the host
   assert.equal(owns("agent", "home", undefined), true);
   assert.equal(owns("elsewhere", "home", "home"), false);
 });
+
+function longRecording() {
+  const sent = [];
+  const previews = [];
+  const socket = { readyState: 1, send: data => sent.push(JSON.parse(data)), close() { this.readyState = 3; } };
+  const session = openSession(socket, () => {}, text => previews.push(text), assert.fail);
+  const receive = event => socket.onmessage({ data: JSON.stringify(event) });
+  receive({ type: "session.created" });
+  receive({ type: "session.updated", session: sent[0].session });
+  const second = level => Buffer.from(new Int16Array(16000).fill(level).buffer).toString("base64");
+  const text = (kind, item_id, transcript) => receive({ item_id, transcript,
+    type: kind === "snapshot" ? snapshot : "conversation.item.input_audio_transcription.completed" });
+  return { socket, previews, session, text, receive,
+    commits: () => sent.filter(m => m.type === "input_audio_buffer.commit").length,
+    async speak(seconds, level = 4000) { for (let i = 0; i < seconds; i++) await session.write([second(level)]); } };
+}
+
+test("a long recording continues in segments split at a pause", async () => {
+  const r = longRecording();
+  await r.speak(50);
+  await r.speak(1, 10);
+  assert.equal(r.commits(), 0);
+  r.text("snapshot", "one", "first part");
+  await r.speak(15);
+  assert.equal(r.commits(), 0);
+  await r.speak(1, 10);
+  assert.equal(r.commits(), 1);
+  // Words keep arriving while the first segment is still being finished.
+  await r.speak(5);
+  r.text("completed", "one", "First part.");
+  r.text("snapshot", "two", "second");
+  assert.deepEqual(r.previews, ["first part", "First part.", "First part. second"]);
+  const final = r.session.write([]);
+  assert.equal(r.commits(), 2);
+  r.text("completed", "two", "Second part.");
+  assert.equal(await final, "First part. Second part.");
+  assert.equal(r.socket.readyState, 3);
+});
+
+test("speech without a pause still splits before the limit, and stopping there needs no empty commit", async () => {
+  const r = longRecording();
+  await r.speak(109);
+  assert.equal(r.commits(), 0);
+  await r.speak(1);
+  assert.equal(r.commits(), 1);
+  const final = r.session.write([]);
+  assert.equal(r.commits(), 1);
+  r.text("completed", "one", "All of it.");
+  assert.equal(await final, "All of it.");
+
+  const settled = longRecording();
+  await settled.speak(110);
+  settled.text("completed", "one", "Done.");
+  assert.equal(await settled.session.write([]), "Done.");
+});
+
+test("segments keep their spoken order when a later one completes first", async () => {
+  const r = longRecording();
+  await r.speak(111);
+  const final = r.session.write([]);
+  for (const item_id of ["one", "two"]) r.receive({ type: "input_audio_buffer.committed", item_id });
+  r.text("completed", "two", "Last words.");
+  r.text("completed", "one", "First part.");
+  assert.equal(await final, "First part. Last words.");
+});
+
+test("a final replaces its preview when the server names items late or never", async () => {
+  for (const [committed, named] of [[true, true], [false, true], [false, false]]) {
+    const r = longRecording();
+    const id = name => named ? name : undefined;
+    await r.speak(110);
+    r.text("snapshot", undefined, "first part");
+    if (committed) r.receive({ type: "input_audio_buffer.committed", item_id: "one" });
+    r.text("snapshot", undefined, "first parts");
+    assert.equal(r.previews.at(-1), "first parts");
+    r.text("completed", id("one"), "First part.");
+    await r.speak(1);
+    r.text("snapshot", undefined, "last words");
+    assert.equal(r.previews.at(-1), "First part. last words");
+    const final = r.session.write([]);
+    if (committed) r.receive({ type: "input_audio_buffer.committed", item_id: "two" });
+    r.text("completed", id("two"), "Last words.");
+    assert.equal(await final, "First part. Last words.");
+  }
+});
