@@ -361,7 +361,7 @@ function longRecording() {
   const second = level => Buffer.from(new Int16Array(16000).fill(level).buffer).toString("base64");
   const text = (kind, item_id, transcript) => receive({ item_id, transcript,
     type: kind === "snapshot" ? snapshot : "conversation.item.input_audio_transcription.completed" });
-  return { socket, previews, session, text,
+  return { socket, previews, session, text, receive,
     commits: () => sent.filter(m => m.type === "input_audio_buffer.commit").length,
     async speak(seconds, level = 4000) { for (let i = 0; i < seconds; i++) await session.write([second(level)]); } };
 }
@@ -403,4 +403,14 @@ test("speech without a pause still splits before the limit, and stopping there n
   await settled.speak(110);
   settled.text("completed", "one", "Done.");
   assert.equal(await settled.session.write([]), "Done.");
+});
+
+test("segments keep their spoken order when a later one completes first", async () => {
+  const r = longRecording();
+  await r.speak(111);
+  const final = r.session.write([]);
+  for (const item_id of ["one", "two"]) r.receive({ type: "input_audio_buffer.committed", item_id });
+  r.text("completed", "two", "Last words.");
+  r.text("completed", "one", "First part.");
+  assert.equal(await final, "First part. Last words.");
 });

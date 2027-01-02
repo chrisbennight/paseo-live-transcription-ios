@@ -129,6 +129,11 @@ export function openSession(socket: WebSocket, ready: (capability: string) => vo
         items.set(itemId(event), (items.get(itemId(event)) ?? "") + event.delta);
         preview(transcript());
         break;
+      case "input_audio_buffer.committed":
+        // Items are committed in order but can complete out of order. Hold
+        // this one's place, and keep any preview it already has.
+        if (event.item_id && !items.has(event.item_id)) items.set(event.item_id, "");
+        break;
       case "conversation.item.input_audio_transcription.completed":
         if (completed === commits || typeof event.transcript !== "string") return fail();
         items.set(itemId(event), event.transcript);
