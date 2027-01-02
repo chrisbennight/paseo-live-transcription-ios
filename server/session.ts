@@ -59,7 +59,14 @@ export function openSession(socket: WebSocket, ready: (capability: string) => vo
   const segment = segmenter();
   let commits = 0;
   let completed = 0;
-  const itemId = (event: any) => event.item_id ?? `segment ${completed}`;
+  // A server may name the item only once it is committed or completed. Hold
+  // earlier text under LIVE, then move it so the final replaces it.
+  const LIVE = "";
+  function claim(id: string) {
+    if (items.has(id)) return;
+    items.set(id, items.get(LIVE) ?? "");
+    items.delete(LIVE);
+  }
   const transcript = () => [...items.values()].map(text => text.trim()).filter(Boolean).join(" ");
   function commit() {
     commits++;
@@ -120,23 +127,26 @@ export function openSession(socket: WebSocket, ready: (capability: string) => vo
       case snapshot:
         if (!snapshots) break;
         if (typeof event.transcript !== "string") return fail();
-        items.set(itemId(event), event.transcript);
+        items.set(event.item_id ?? LIVE, event.transcript);
         preview(transcript());
         break;
       case "conversation.item.input_audio_transcription.delta":
         if (snapshots) break;
         if (typeof event.delta !== "string") return fail();
-        items.set(itemId(event), (items.get(itemId(event)) ?? "") + event.delta);
+        const current = event.item_id ?? LIVE;
+        items.set(current, (items.get(current) ?? "") + event.delta);
         preview(transcript());
         break;
       case "input_audio_buffer.committed":
         // Items are committed in order but can complete out of order. Hold
         // this one's place, and keep any preview it already has.
-        if (event.item_id && !items.has(event.item_id)) items.set(event.item_id, "");
+        if (event.item_id) claim(event.item_id);
         break;
       case "conversation.item.input_audio_transcription.completed":
         if (completed === commits || typeof event.transcript !== "string") return fail();
-        items.set(itemId(event), event.transcript);
+        const finished = event.item_id ?? `segment ${completed}`;
+        claim(finished);
+        items.set(finished, event.transcript);
         completed++;
         if (!complete || completed < commits) {
           preview(transcript());

@@ -414,3 +414,21 @@ test("segments keep their spoken order when a later one completes first", async 
   r.text("completed", "one", "First part.");
   assert.equal(await final, "First part. Last words.");
 });
+
+test("a final replaces its preview when the server names items late or never", async () => {
+  for (const [committed, named] of [[true, true], [false, true], [false, false]]) {
+    const r = longRecording();
+    const id = name => named ? name : undefined;
+    await r.speak(110);
+    r.text("snapshot", undefined, "first part");
+    if (committed) r.receive({ type: "input_audio_buffer.committed", item_id: "one" });
+    r.text("completed", id("one"), "First part.");
+    await r.speak(1);
+    r.text("snapshot", undefined, "last words");
+    assert.equal(r.previews.at(-1), "First part. last words");
+    const final = r.session.write([]);
+    if (committed) r.receive({ type: "input_audio_buffer.committed", item_id: "two" });
+    r.text("completed", id("two"), "Last words.");
+    assert.equal(await final, "First part. Last words.");
+  }
+});
